@@ -58,4 +58,5 @@ dump-command-usage:
 
 clean:
 	rm -f "$(BIN_DIR)"/antigravity-plugin-token-*
-	rm -rf dist
+	rm dist/*
+	rmdir dist
