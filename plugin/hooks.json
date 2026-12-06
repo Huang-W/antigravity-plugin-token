@@ -1,0 +1,25 @@
+{
+  "antigravity-token-watcher": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./bin/agy-token-watcher ensure-daemon",
+        "timeout": 30
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./bin/agy-token-watcher hook pre-invocation",
+        "timeout": 30
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "./bin/agy-token-watcher hook post-invocation",
+        "timeout": 5
+      }
+    ]
+  }
+}

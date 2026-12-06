@@ -1,0 +1,183 @@
+#!/bin/sh
+set -eu
+
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+
+RAW_OS="$(uname -s)"
+case "${RAW_OS}" in
+  Linux)
+    OS="linux"
+    ;;
+  Darwin)
+    OS="darwin"
+    ;;
+  *)
+    printf 'agy-token-watcher: unsupported OS %s\n' "${RAW_OS}" >&2
+    exit 1
+    ;;
+esac
+
+RAW_ARCH="$(uname -m)"
+case "${RAW_ARCH}" in
+  x86_64|amd64)
+    ARCH="amd64"
+    ;;
+  aarch64|arm64)
+    ARCH="arm64"
+    ;;
+  *)
+    printf 'agy-token-watcher: unsupported architecture %s\n' "${RAW_ARCH}" >&2
+    exit 1
+    ;;
+esac
+
+BIN_NAME="agy-token-watcher-${OS}-${ARCH}"
+BIN_PATH="${SCRIPT_DIR}/${BIN_NAME}"
+
+# 1. Bundled binary alongside launcher
+if [ -x "${BIN_PATH}" ]; then
+  exec "${BIN_PATH}" "$@"
+fi
+
+# Resolve plugin version from plugin.json (fallback 0.1.0)
+PLUGIN_JSON="${SCRIPT_DIR}/../plugin.json"
+VERSION="0.1.0"
+if [ -r "${PLUGIN_JSON}" ]; then
+  PARSED_VERSION="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${PLUGIN_JSON}" | head -n 1)"
+  if [ -n "${PARSED_VERSION}" ]; then
+    VERSION="${PARSED_VERSION}"
+  fi
+fi
+
+STATE_DIR="${PLUGIN_DATA:-${HOME}/.gemini/antigravity-cli/plugin_data/antigravity-token-watcher}"
+CACHE_DIR="${STATE_DIR}/bin"
+CACHE_BIN="${CACHE_DIR}/${BIN_NAME}-v${VERSION}"
+RELEASE_BASE_URL="${AGY_WATCHER_RELEASE_BASE_URL:-https://github.com/Huang-W/antigravity-plugin-token/releases/download/v${VERSION}}"
+
+# 2. Cached binary (from prior auto-download or local fallback build)
+if [ -x "${CACHE_BIN}" ]; then
+  exec "${CACHE_BIN}" "$@"
+fi
+
+# 3. Local repo Go fallback build
+REPO_ROOT="$(CDPATH= cd -- "${SCRIPT_DIR}/../.." && pwd)"
+if command -v go >/dev/null 2>&1 && [ -f "${REPO_ROOT}/go.mod" ]; then
+  mkdir -p "${CACHE_DIR}"
+  TMP_BUILD="${CACHE_BIN}.tmp.$$"
+  if (
+    cd "${REPO_ROOT}"
+    CGO_ENABLED=0 go build -ldflags="-s -w" -o "${TMP_BUILD}" ./cmd/agy-token-watcher
+  ); then
+    chmod +x "${TMP_BUILD}"
+    mv -f "${TMP_BUILD}" "${CACHE_BIN}"
+    exec "${CACHE_BIN}" "$@"
+  fi
+  rm -f "${TMP_BUILD}"
+fi
+
+download_file() {
+  _url="$1"
+  _dest="$2"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --connect-timeout 5 --max-time 25 -o "${_dest}" "${_url}" >/dev/null 2>&1
+    return $?
+  fi
+  if command -v wget >/dev/null 2>&1; then
+    wget -q --timeout=25 -O "${_dest}" "${_url}" >/dev/null 2>&1
+    return $?
+  fi
+  return 127
+}
+
+sha256_file() {
+  _path="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "${_path}" | awk '{print $1}'
+    return 0
+  fi
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "${_path}" | awk '{print $1}'
+    return 0
+  fi
+  if command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 "${_path}" | awk '{print $NF}'
+    return 0
+  fi
+  return 127
+}
+
+# 4. Auto-download prebuilt release binary + SHA256 verification
+FAIL_REASON="auto-download disabled (AGY_WATCHER_NO_DOWNLOAD=1)"
+if [ "${AGY_WATCHER_NO_DOWNLOAD:-0}" != "1" ]; then
+  if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+    FAIL_REASON="neither curl nor wget is available for auto-download"
+  elif ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1 && ! command -v openssl >/dev/null 2>&1; then
+    FAIL_REASON="no SHA256 tool (sha256sum, shasum, or openssl) available to verify download"
+  else
+    mkdir -p "${CACHE_DIR}"
+    TMP_BIN="${CACHE_BIN}.tmp.$$"
+    TMP_SUMS="${CACHE_DIR}/checksums.tmp.$$"
+    trap 'rm -f "${TMP_BIN}" "${TMP_SUMS}"' EXIT HUP INT TERM
+
+    if ! download_file "${RELEASE_BASE_URL}/${BIN_NAME}" "${TMP_BIN}"; then
+      FAIL_REASON="failed to download ${RELEASE_BASE_URL}/${BIN_NAME}"
+    elif ! download_file "${RELEASE_BASE_URL}/checksums.txt" "${TMP_SUMS}"; then
+      FAIL_REASON="failed to download ${RELEASE_BASE_URL}/checksums.txt"
+    else
+      EXPECTED_SHA="$(awk -v name="${BIN_NAME}" '{
+        f=$2; sub(/^\.\//, "", f); sub(/^\*/, "", f);
+        if (f == name) { print $1; exit }
+      }' "${TMP_SUMS}")"
+      ACTUAL_SHA="$(sha256_file "${TMP_BIN}" || true)"
+      if [ -z "${EXPECTED_SHA}" ]; then
+        FAIL_REASON="checksums.txt did not contain an entry for ${BIN_NAME}"
+      elif [ "${ACTUAL_SHA}" != "${EXPECTED_SHA}" ]; then
+        FAIL_REASON="SHA256 checksum mismatch for ${BIN_NAME}"
+      else
+        chmod +x "${TMP_BIN}"
+        mv -f "${TMP_BIN}" "${CACHE_BIN}"
+        rm -f "${TMP_SUMS}"
+        trap - EXIT HUP INT TERM
+        exec "${CACHE_BIN}" "$@"
+      fi
+    fi
+    rm -f "${TMP_BIN}" "${TMP_SUMS}"
+    trap - EXIT HUP INT TERM
+  fi
+fi
+
+json_escape() {
+  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+if [ "${1-}" = "hook" ] && [ "${2-}" = "pre-invocation" ]; then
+  HOOK_IN="$(cat 2>/dev/null || true)"
+  HOOK_LOW="$(printf '%s' "${HOOK_IN}" | tr '[:upper:]' '[:lower:]')"
+  if printf '%s' "${HOOK_LOW}" | grep -Eq '"lastuserinput"[[:space:]]*:[[:space:]]*"[[:space:]]*(/antigravity-token-watcher:tokens|/tokens)([[:space:]"]|$)' \
+    && ! printf '%s' "${HOOK_LOW}" | grep -Eq '"invocationnum"[[:space:]]*:[[:space:]]*[1-9]'; then
+    ESC_NAME="$(json_escape "${BIN_NAME}")"
+    ESC_PATH="$(json_escape "${BIN_PATH}")"
+    ESC_URL="$(json_escape "${RELEASE_BASE_URL}/${BIN_NAME}")"
+    ESC_REASON="$(json_escape "${FAIL_REASON}")"
+    printf '{"injectSteps":[{"userMessage":"error: missing prebuilt binary (%s)\\n  expected: %s\\n  download: %s\\n  cause:    %s\\n            (local fallback builds from a repo checkout require Go 1.22+)\\n  fix:      run `make build-all && make reinstall-plugin` from the repo,\\n            or install a release bundle containing plugin/bin/%s\\n  docs:     https://github.com/Huang-W/antigravity-plugin-token#build--install"}],"terminationBehavior":"terminate"}\n' \
+      "${ESC_NAME}" "${ESC_PATH}" "${ESC_URL}" "${ESC_REASON}" "${ESC_NAME}"
+    exit 0
+  fi
+  printf '{}\n'
+  exit 0
+fi
+
+if [ "${1-}" = "hook" ] && [ "${2-}" = "post-invocation" ]; then
+  printf '{}\n'
+  exit 0
+fi
+
+printf 'agy-token-watcher: missing prebuilt binary (%s)\n' "${BIN_NAME}" >&2
+printf '  expected: %s\n' "${BIN_PATH}" >&2
+printf '  download: %s\n' "${RELEASE_BASE_URL}/${BIN_NAME}" >&2
+printf '  cause:    %s\n' "${FAIL_REASON}" >&2
+printf '            (local fallback builds from a repo checkout require Go 1.22+)\n' >&2
+printf '  fix:      run `make build-all && make reinstall-plugin` from the repo,\n' >&2
+printf '            or install a release bundle containing plugin/bin/%s\n' "${BIN_NAME}" >&2
+printf '  docs:     https://github.com/Huang-W/antigravity-plugin-token#build--install\n' >&2
+exit 1

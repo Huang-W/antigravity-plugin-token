@@ -1,0 +1,12 @@
+{
+  "command": "${PLUGIN_ROOT}/bin/agy-token-watcher",
+  "args": ["daemon"],
+  "env": {
+    "PLUGIN_ROOT": "${PLUGIN_ROOT}",
+    "PLUGIN_DATA": "${PLUGIN_DATA}"
+  },
+  "restart_policy": "always",
+  "display_name": "Antigravity Token Watcher",
+  "description": "Singleton background watcher parsing transcript.jsonl token usage into persistent SQLite WAL storage.",
+  "has_web_ui": false
+}

@@ -1,0 +1,8 @@
+plugin/bin/agy-token-watcher-*
+dist/
+*.db
+*.db-wal
+*.db-shm
+*.lock
+*.sock
+.DS_Store
