@@ -9,7 +9,8 @@ test:
 
 build:
 	@GOOS=$$(go env GOOS) GOARCH=$$(go env GOARCH); \
-	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o "$(BIN_DIR)/antigravity-plugin-token-$${GOOS}-$${GOARCH}" ./cmd/antigravity-plugin-token
+	EXT=""; if [ "$${GOOS}" = "windows" ]; then EXT=".exe"; fi; \
+	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o "$(BIN_DIR)/antigravity-plugin-token-$${GOOS}-$${GOARCH}$${EXT}" ./cmd/antigravity-plugin-token
 	chmod +x "$(BIN_DIR)/antigravity-plugin-token"
 
 build-all:
@@ -17,6 +18,8 @@ build-all:
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="$(LDFLAGS)" -o "$(BIN_DIR)/antigravity-plugin-token-linux-arm64" ./cmd/antigravity-plugin-token
 	CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags="$(LDFLAGS)" -o "$(BIN_DIR)/antigravity-plugin-token-darwin-amd64" ./cmd/antigravity-plugin-token
 	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="$(LDFLAGS)" -o "$(BIN_DIR)/antigravity-plugin-token-darwin-arm64" ./cmd/antigravity-plugin-token
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="$(LDFLAGS)" -o "$(BIN_DIR)/antigravity-plugin-token-windows-amd64.exe" ./cmd/antigravity-plugin-token
+	CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags="$(LDFLAGS)" -o "$(BIN_DIR)/antigravity-plugin-token-windows-arm64.exe" ./cmd/antigravity-plugin-token
 	chmod +x "$(BIN_DIR)/antigravity-plugin-token"
 
 release-assets: build-all
@@ -25,6 +28,8 @@ release-assets: build-all
 	   "$(BIN_DIR)/antigravity-plugin-token-linux-arm64" \
 	   "$(BIN_DIR)/antigravity-plugin-token-darwin-amd64" \
 	   "$(BIN_DIR)/antigravity-plugin-token-darwin-arm64" \
+	   "$(BIN_DIR)/antigravity-plugin-token-windows-amd64.exe" \
+	   "$(BIN_DIR)/antigravity-plugin-token-windows-arm64.exe" \
 	   dist/
 	cd dist && (sha256sum antigravity-plugin-token-* 2>/dev/null || shasum -a 256 antigravity-plugin-token-*) > checksums.txt
 

@@ -105,7 +105,7 @@ func ensureDaemon(cfg config.Config) error {
 	checkCtx, checkCancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	_, sockErr := watcher.QueryStatusSocket(checkCtx, cfg.SocketPath)
 	checkCancel()
-	if sockErr == nil || probeLeaderActive(cfg.LockPath) {
+	if sockErr == nil || watcher.ProbeLeaderActive(cfg.LockPath) {
 		return nil
 	}
 
@@ -126,7 +126,7 @@ func ensureDaemon(cfg config.Config) error {
 	}
 
 	cmd := exec.Command(exe, "daemon")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	detachCmd(cmd)
 	cmd.Stdin = nil
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
@@ -552,21 +552,6 @@ func runStatus(args []string) error {
 		fmt.Print(rendered)
 	}
 	return nil
-}
-
-func probeLeaderActive(lockPath string) bool {
-	f, err := os.OpenFile(lockPath, os.O_RDONLY, 0)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-
-	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	if err != nil {
-		return errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN)
-	}
-	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-	return false
 }
 
 func printStatusJSON(rep statusReport) error {

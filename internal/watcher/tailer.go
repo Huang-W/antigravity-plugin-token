@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
@@ -181,10 +180,7 @@ func (t *Tailer) tailFileLocked(ctx context.Context, path, conversationID string
 		return 0, fmt.Errorf("stat transcript: %w", err)
 	}
 
-	var inode uint64
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		inode = uint64(st.Ino)
-	}
+	inode := fileInode(info)
 
 	savedOffset, savedInode, found, err := t.store.GetFileOffset(ctx, path)
 	if err != nil {

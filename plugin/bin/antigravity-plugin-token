@@ -4,12 +4,17 @@ set -eu
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 
 RAW_OS="$(uname -s)"
+BIN_EXT=""
 case "${RAW_OS}" in
   Linux)
     OS="linux"
     ;;
   Darwin)
     OS="darwin"
+    ;;
+  MINGW*|MSYS*|CYGWIN*)
+    OS="windows"
+    BIN_EXT=".exe"
     ;;
   *)
     printf 'antigravity-plugin-token: unsupported OS %s\n' "${RAW_OS}" >&2
@@ -31,7 +36,7 @@ case "${RAW_ARCH}" in
     ;;
 esac
 
-BIN_NAME="antigravity-plugin-token-${OS}-${ARCH}"
+BIN_NAME="antigravity-plugin-token-${OS}-${ARCH}${BIN_EXT}"
 BIN_PATH="${SCRIPT_DIR}/${BIN_NAME}"
 
 # 1. Bundled binary alongside launcher
@@ -51,7 +56,7 @@ fi
 
 STATE_DIR="${PLUGIN_DATA:-${HOME}/.gemini/antigravity-cli/plugin_data/agy-token}"
 CACHE_DIR="${STATE_DIR}/bin"
-CACHE_BIN="${CACHE_DIR}/${BIN_NAME}-v${VERSION}"
+CACHE_BIN="${CACHE_DIR}/antigravity-plugin-token-${OS}-${ARCH}-v${VERSION}${BIN_EXT}"
 RELEASE_BASE_URL="${AGY_WATCHER_RELEASE_BASE_URL:-https://github.com/Huang-W/antigravity-plugin-token/releases/download/v${VERSION}}"
 
 # 2. Cached binary (from prior auto-download or local fallback build)

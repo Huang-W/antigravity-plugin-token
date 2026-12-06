@@ -13,6 +13,7 @@ import (
 	"github.com/Huang-W/antigravity-plugin-token/internal/config"
 	"github.com/Huang-W/antigravity-plugin-token/internal/query"
 	"github.com/Huang-W/antigravity-plugin-token/internal/store"
+	"github.com/Huang-W/antigravity-plugin-token/internal/watcher"
 )
 
 type parsedQuery struct {
@@ -233,7 +234,7 @@ func executeQuery(cfg config.Config, args []string, sessionConvID string) (strin
 		}
 	} else if err != nil {
 		return "", "", fmt.Errorf("stat database %s: %w", dbPath, err)
-	} else if cfg.LockPath != "" && dbPath == cfg.DBPath && !probeLeaderActive(cfg.LockPath) {
+	} else if cfg.LockPath != "" && dbPath == cfg.DBPath && !watcher.ProbeLeaderActive(cfg.LockPath) {
 		go func() { _ = ensureDaemon(cfg) }()
 		notice = "watcher daemon was not running (restarted in background); recent events may still be catching up. Run /tokens status to verify."
 	}

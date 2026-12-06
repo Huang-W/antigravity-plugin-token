@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/Huang-W/antigravity-plugin-token/internal/config"
@@ -74,7 +73,7 @@ func stopDaemon(cfg config.Config) (bool, int, error) {
 	pid := 0
 	if sErr == nil && ws != nil && ws.LeaderPID > 0 {
 		pid = ws.LeaderPID
-	} else if probeLeaderActive(cfg.LockPath) {
+	} else if watcher.ProbeLeaderActive(cfg.LockPath) {
 		p, err := watcher.ReadLockPID(cfg.LockPath)
 		if err != nil {
 			return false, 0, fmt.Errorf("leader active but failed to read pid: %w", err)
@@ -85,20 +84,20 @@ func stopDaemon(cfg config.Config) (bool, int, error) {
 		return false, 0, nil
 	}
 
-	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
-		return false, pid, fmt.Errorf("send SIGTERM to pid %d: %w", pid, err)
+	if err := terminateProcess(pid); err != nil {
+		return false, pid, err
 	}
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if !probeLeaderActive(cfg.LockPath) {
+		if !watcher.ProbeLeaderActive(cfg.LockPath) {
 			if _, statErr := os.Stat(cfg.SocketPath); errors.Is(statErr, os.ErrNotExist) {
 				return true, pid, nil
 			}
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if !probeLeaderActive(cfg.LockPath) {
+	if !watcher.ProbeLeaderActive(cfg.LockPath) {
 		return true, pid, nil
 	}
 	return false, pid, fmt.Errorf("timed out waiting for watcher daemon (pid %d) to stop", pid)
@@ -146,7 +145,7 @@ func buildStatusReport(cfg config.Config) (statusReport, error) {
 		}, nil
 	}
 
-	leaderActive := probeLeaderActive(cfg.LockPath)
+	leaderActive := watcher.ProbeLeaderActive(cfg.LockPath)
 	if _, err := os.Stat(cfg.DBPath); errors.Is(err, os.ErrNotExist) {
 		return statusReport{
 			LeaderActive: leaderActive,

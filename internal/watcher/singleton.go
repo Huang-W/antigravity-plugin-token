@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
@@ -32,61 +30,30 @@ func AcquireLeader(ctx context.Context, lockPath string) (*Singleton, error) {
 		return nil, fmt.Errorf("open lock file: %w", err)
 	}
 
-	fd := int(f.Fd())
-	err = flockRetryEINTR(fd, syscall.LOCK_EX|syscall.LOCK_NB, ctx)
+	locked, err := tryLockFile(ctx, f)
 	if err != nil {
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
-			_ = f.Close()
-			return nil, fmt.Errorf("non-blocking flock: %w", err)
-		}
-
-		if err := ctx.Err(); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if !locked {
+		if err := lockFileBlocking(ctx, f); err != nil {
 			_ = f.Close()
 			return nil, err
-		}
-
-		var closed atomic.Bool
-		errCh := make(chan error, 1)
-		go func() {
-			for {
-				if closed.Load() || ctx.Err() != nil {
-					errCh <- ctx.Err()
-					return
-				}
-				ferr := syscall.Flock(fd, syscall.LOCK_EX)
-				if errors.Is(ferr, syscall.EINTR) {
-					continue
-				}
-				errCh <- ferr
-				return
-			}
-		}()
-
-		select {
-		case ferr := <-errCh:
-			if ferr != nil {
-				_ = f.Close()
-				return nil, fmt.Errorf("blocking flock: %w", ferr)
-			}
-		case <-ctx.Done():
-			closed.Store(true)
-			_ = f.Close()
-			return nil, ctx.Err()
 		}
 	}
 
 	if err := f.Truncate(0); err != nil {
-		_ = syscall.Flock(fd, syscall.LOCK_UN)
+		_ = unlockFile(f)
 		_ = f.Close()
 		return nil, fmt.Errorf("truncate lock file: %w", err)
 	}
 	if _, err := f.Seek(0, 0); err != nil {
-		_ = syscall.Flock(fd, syscall.LOCK_UN)
+		_ = unlockFile(f)
 		_ = f.Close()
 		return nil, fmt.Errorf("seek lock file: %w", err)
 	}
 	if _, err := fmt.Fprintf(f, "%d\n", os.Getpid()); err != nil {
-		_ = syscall.Flock(fd, syscall.LOCK_UN)
+		_ = unlockFile(f)
 		_ = f.Close()
 		return nil, fmt.Errorf("write pid to lock file: %w", err)
 	}
@@ -98,19 +65,6 @@ func AcquireLeader(ctx context.Context, lockPath string) (*Singleton, error) {
 	}, nil
 }
 
-func flockRetryEINTR(fd int, how int, ctx context.Context) error {
-	for {
-		err := syscall.Flock(fd, how)
-		if errors.Is(err, syscall.EINTR) {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			continue
-		}
-		return err
-	}
-}
-
 // Release unlocks the advisory flock and closes the underlying lock file.
 // Calling Release on a nil Singleton or an already-released Singleton is a no-op and returns nil.
 func (s *Singleton) Release() error {
@@ -120,7 +74,7 @@ func (s *Singleton) Release() error {
 	f := s.file
 	s.file = nil
 
-	unlockErr := syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	unlockErr := unlockFile(f)
 	closeErr := f.Close()
 	return errors.Join(unlockErr, closeErr)
 }

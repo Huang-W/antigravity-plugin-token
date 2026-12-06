@@ -4,6 +4,8 @@ An Antigravity CLI (`agy`) plugin that watches `transcript.jsonl` conversation l
 
 ![readme](./assets/images/2026-12-06_02-25.png)
 
+*Not tested on mac or windows*
+
 ## Architecture & Directory Layout
 
 ```
@@ -37,7 +39,7 @@ Run tests:
 make test
 ```
 
-Build the native binary or cross-compile all release targets (`linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`) into `plugin/bin/`:
+Build the native binary or cross-compile all release targets (`linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, `windows/amd64`, `windows/arm64`) into `plugin/bin/`:
 
 ```sh
 make build
