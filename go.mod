@@ -1,4 +1,4 @@
-module github.com/huang-w/antigravity-token-watcher
+module github.com/Huang-W/antigravity-plugin-token
 
 go 1.22
 

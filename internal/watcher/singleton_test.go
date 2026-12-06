@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huang-w/antigravity-token-watcher/internal/schema"
+	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
 )
 
 func TestAcquireLeaderHandoffAndCancel(t *testing.T) {

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huang-w/antigravity-token-watcher/internal/query"
-	"github.com/huang-w/antigravity-token-watcher/internal/schema"
-	"github.com/huang-w/antigravity-token-watcher/internal/store"
+	"github.com/Huang-W/antigravity-plugin-token/internal/query"
+	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
+	"github.com/Huang-W/antigravity-plugin-token/internal/store"
 )
 
 func openTestStore(t *testing.T) *store.Store {

@@ -1,23 +1,23 @@
 {
-  "antigravity-token-watcher": {
+  "agy-token": {
     "SessionStart": [
       {
         "type": "command",
-        "command": "./bin/agy-token-watcher ensure-daemon",
+        "command": "./bin/antigravity-plugin-token ensure-daemon",
         "timeout": 30
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
-        "command": "./bin/agy-token-watcher hook pre-invocation",
+        "command": "./bin/antigravity-plugin-token hook pre-invocation",
         "timeout": 30
       }
     ],
     "PostInvocation": [
       {
         "type": "command",
-        "command": "./bin/agy-token-watcher hook post-invocation",
+        "command": "./bin/antigravity-plugin-token hook post-invocation",
         "timeout": 5
       }
     ]

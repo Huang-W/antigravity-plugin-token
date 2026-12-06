@@ -1,4 +1,4 @@
-plugin/bin/agy-token-watcher-*
+plugin/bin/antigravity-plugin-token-*
 dist/
 *.db
 *.db-wal

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/huang-w/antigravity-token-watcher/internal/schema"
+	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
 )
 
 // QueryTokenEvents returns token events within [start, end] matching the optional modelFilter.

@@ -14,10 +14,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/huang-w/antigravity-token-watcher/internal/config"
-	"github.com/huang-w/antigravity-token-watcher/internal/schema"
-	"github.com/huang-w/antigravity-token-watcher/internal/store"
-	"github.com/huang-w/antigravity-token-watcher/internal/watcher"
+	"github.com/Huang-W/antigravity-plugin-token/internal/config"
+	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
+	"github.com/Huang-W/antigravity-plugin-token/internal/store"
+	"github.com/Huang-W/antigravity-plugin-token/internal/watcher"
 )
 
 func runStop(args []string) error {
@@ -237,11 +237,11 @@ func formatStatusText(rep statusReport) string {
 	var warnings []string
 	if !rep.LeaderActive {
 		health = "WARNING"
-		warnings = append(warnings, "daemon is not running (start with `agy-token-watcher ensure-daemon`)")
+		warnings = append(warnings, "daemon is not running (start with `antigravity-plugin-token ensure-daemon`)")
 	}
 	if ws.Version != "" && ws.Version != version {
 		health = "WARNING"
-		warnings = append(warnings, fmt.Sprintf("daemon version %s != CLI %s (run `agy-token-watcher restart`)", ws.Version, version))
+		warnings = append(warnings, fmt.Sprintf("daemon version %s != CLI %s (run `antigravity-plugin-token restart`)", ws.Version, version))
 	}
 
 	state := "stopped"

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huang-w/antigravity-token-watcher/internal/query"
-	"github.com/huang-w/antigravity-token-watcher/internal/schema"
+	"github.com/Huang-W/antigravity-plugin-token/internal/query"
+	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
 )
 
 func TestTokenModelGraphAndStackedBar(t *testing.T) {

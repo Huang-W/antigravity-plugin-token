@@ -1,5 +1,5 @@
 {
-  "command": "${PLUGIN_ROOT}/bin/agy-token-watcher",
+  "command": "${PLUGIN_ROOT}/bin/antigravity-plugin-token",
   "args": ["daemon"],
   "env": {
     "PLUGIN_ROOT": "${PLUGIN_ROOT}",

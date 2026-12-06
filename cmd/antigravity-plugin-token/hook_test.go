@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huang-w/antigravity-token-watcher/internal/config"
-	"github.com/huang-w/antigravity-token-watcher/internal/schema"
-	"github.com/huang-w/antigravity-token-watcher/internal/store"
+	"github.com/Huang-W/antigravity-plugin-token/internal/config"
+	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
+	"github.com/Huang-W/antigravity-plugin-token/internal/store"
 )
 
 func TestParseTokensSlashCommand(t *testing.T) {
@@ -29,8 +29,8 @@ func TestParseTokensSlashCommand(t *testing.T) {
 		},
 		{
 			name:     "namespaced_with_flags",
-			input:    "/antigravity-token-watcher:tokens --window 7d --per-model",
-			wantCmd:  "/antigravity-token-watcher:tokens",
+			input:    "/agy-token:tokens --window 7d --per-model",
+			wantCmd:  "/agy-token:tokens",
 			wantArgs: []string{"--window", "7d", "--per-model"},
 			wantOK:   true,
 		},
@@ -222,7 +222,7 @@ func TestHandlePostInvocation(t *testing.T) {
 		cfg, st := openTempHookStore(t)
 		out := handlePostInvocation(cfg, schema.HookInput{
 			ConversationID: "conv-3",
-			LastUserInput:  "/antigravity-token-watcher:tokens --window 7d",
+			LastUserInput:  "/agy-token:tokens --window 7d",
 			HookEventName:  "PostInvocation",
 			ModelName:      "gemini-2.5-pro",
 			InvocationNum:  0,
@@ -245,8 +245,8 @@ func TestHandlePostInvocation(t *testing.T) {
 		if ev.HookEvent != "PostInvocation" {
 			t.Fatalf("HookEvent = %q, want %q", ev.HookEvent, "PostInvocation")
 		}
-		if ev.Command != "/antigravity-token-watcher:tokens" {
-			t.Fatalf("Command = %q, want %q", ev.Command, "/antigravity-token-watcher:tokens")
+		if ev.Command != "/agy-token:tokens" {
+			t.Fatalf("Command = %q, want %q", ev.Command, "/agy-token:tokens")
 		}
 		if ev.Args != "--window 7d" {
 			t.Fatalf("Args = %q, want %q", ev.Args, "--window 7d")

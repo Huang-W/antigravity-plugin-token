@@ -12,7 +12,7 @@ case "${RAW_OS}" in
     OS="darwin"
     ;;
   *)
-    printf 'agy-token-watcher: unsupported OS %s\n' "${RAW_OS}" >&2
+    printf 'antigravity-plugin-token: unsupported OS %s\n' "${RAW_OS}" >&2
     exit 1
     ;;
 esac
@@ -26,12 +26,12 @@ case "${RAW_ARCH}" in
     ARCH="arm64"
     ;;
   *)
-    printf 'agy-token-watcher: unsupported architecture %s\n' "${RAW_ARCH}" >&2
+    printf 'antigravity-plugin-token: unsupported architecture %s\n' "${RAW_ARCH}" >&2
     exit 1
     ;;
 esac
 
-BIN_NAME="agy-token-watcher-${OS}-${ARCH}"
+BIN_NAME="antigravity-plugin-token-${OS}-${ARCH}"
 BIN_PATH="${SCRIPT_DIR}/${BIN_NAME}"
 
 # 1. Bundled binary alongside launcher
@@ -49,7 +49,7 @@ if [ -r "${PLUGIN_JSON}" ]; then
   fi
 fi
 
-STATE_DIR="${PLUGIN_DATA:-${HOME}/.gemini/antigravity-cli/plugin_data/antigravity-token-watcher}"
+STATE_DIR="${PLUGIN_DATA:-${HOME}/.gemini/antigravity-cli/plugin_data/agy-token}"
 CACHE_DIR="${STATE_DIR}/bin"
 CACHE_BIN="${CACHE_DIR}/${BIN_NAME}-v${VERSION}"
 RELEASE_BASE_URL="${AGY_WATCHER_RELEASE_BASE_URL:-https://github.com/Huang-W/antigravity-plugin-token/releases/download/v${VERSION}}"
@@ -66,7 +66,7 @@ if command -v go >/dev/null 2>&1 && [ -f "${REPO_ROOT}/go.mod" ]; then
   TMP_BUILD="${CACHE_BIN}.tmp.$$"
   if (
     cd "${REPO_ROOT}"
-    CGO_ENABLED=0 go build -ldflags="-s -w" -o "${TMP_BUILD}" ./cmd/agy-token-watcher
+    CGO_ENABLED=0 go build -ldflags="-s -w" -o "${TMP_BUILD}" ./cmd/antigravity-plugin-token
   ); then
     chmod +x "${TMP_BUILD}"
     mv -f "${TMP_BUILD}" "${CACHE_BIN}"
@@ -153,7 +153,7 @@ json_escape() {
 if [ "${1-}" = "hook" ] && [ "${2-}" = "pre-invocation" ]; then
   HOOK_IN="$(cat 2>/dev/null || true)"
   HOOK_LOW="$(printf '%s' "${HOOK_IN}" | tr '[:upper:]' '[:lower:]')"
-  if printf '%s' "${HOOK_LOW}" | grep -Eq '"lastuserinput"[[:space:]]*:[[:space:]]*"[[:space:]]*(/antigravity-token-watcher:tokens|/tokens)([[:space:]"]|$)' \
+  if printf '%s' "${HOOK_LOW}" | grep -Eq '"lastuserinput"[[:space:]]*:[[:space:]]*"[[:space:]]*(/agy-token:tokens|/tokens)([[:space:]"]|$)' \
     && ! printf '%s' "${HOOK_LOW}" | grep -Eq '"invocationnum"[[:space:]]*:[[:space:]]*[1-9]'; then
     ESC_NAME="$(json_escape "${BIN_NAME}")"
     ESC_PATH="$(json_escape "${BIN_PATH}")"
@@ -172,7 +172,7 @@ if [ "${1-}" = "hook" ] && [ "${2-}" = "post-invocation" ]; then
   exit 0
 fi
 
-printf 'agy-token-watcher: missing prebuilt binary (%s)\n' "${BIN_NAME}" >&2
+printf 'antigravity-plugin-token: missing prebuilt binary (%s)\n' "${BIN_NAME}" >&2
 printf '  expected: %s\n' "${BIN_PATH}" >&2
 printf '  download: %s\n' "${RELEASE_BASE_URL}/${BIN_NAME}" >&2
 printf '  cause:    %s\n' "${FAIL_REASON}" >&2

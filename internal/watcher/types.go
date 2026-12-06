@@ -6,7 +6,7 @@ import (
 	"os"
 	"sync"
 
-	"github.com/huang-w/antigravity-token-watcher/internal/store"
+	"github.com/Huang-W/antigravity-plugin-token/internal/store"
 )
 
 // Singleton represents an exclusive advisory flock held on a lock file by the active leader process.

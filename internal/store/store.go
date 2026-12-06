@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/huang-w/antigravity-token-watcher/internal/schema"
+	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
 	_ "modernc.org/sqlite"
 )
 

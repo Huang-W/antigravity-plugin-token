@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/huang-w/antigravity-token-watcher/internal/store"
+	"github.com/Huang-W/antigravity-plugin-token/internal/store"
 )
 
 func TestHealthMetaAndReadLockPID(t *testing.T) {

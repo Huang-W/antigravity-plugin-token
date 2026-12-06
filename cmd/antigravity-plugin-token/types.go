@@ -1,6 +1,6 @@
 package main
 
-import "github.com/huang-w/antigravity-token-watcher/internal/schema"
+import "github.com/Huang-W/antigravity-plugin-token/internal/schema"
 
 // statusReport represents the JSON payload printed by the status subcommand.
 type statusReport struct {

@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/huang-w/antigravity-token-watcher/internal/schema"
+	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
 )
 
 // AcquireLeader acquires an exclusive advisory flock on lockPath and writes the current process PID.

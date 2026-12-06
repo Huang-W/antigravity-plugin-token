@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/huang-w/antigravity-token-watcher/internal/schema"
-	"github.com/huang-w/antigravity-token-watcher/internal/store"
+	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
+	"github.com/Huang-W/antigravity-plugin-token/internal/store"
 )
 
 // ParseDurationExt parses a positive duration string or "all" (case-insensitive,

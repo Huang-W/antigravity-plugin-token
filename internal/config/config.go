@@ -16,7 +16,7 @@ const defaultRescanInterval = 1 * time.Minute
 // LockPath and SocketPath under DataDir. Duration settings are parsed with
 // time.ParseDuration and fall back to defaults when unset, invalid, or <= 0:
 //
-//   - PLUGIN_DATA: DataDir (default ~/.gemini/antigravity-cli/plugin_data/antigravity-token-watcher)
+//   - PLUGIN_DATA: DataDir (default ~/.gemini/antigravity-cli/plugin_data/agy-token)
 //   - AGY_WATCHER_DB_PATH: DBPath (default <DataDir>/watcher.db)
 //   - AGY_WATCHER_BRAIN_DIR: BrainDir (default ~/.gemini/antigravity-cli/brain)
 //   - AGY_WATCHER_RESCAN_INTERVAL: RescanInterval (default 1m)
@@ -26,7 +26,7 @@ func Load() Config {
 		homeDir = "."
 	}
 
-	dataDir := envOrDefault("PLUGIN_DATA", filepath.Join(homeDir, ".gemini", "antigravity-cli", "plugin_data", "antigravity-token-watcher"))
+	dataDir := envOrDefault("PLUGIN_DATA", filepath.Join(homeDir, ".gemini", "antigravity-cli", "plugin_data", "agy-token"))
 	dataDir = expandHome(dataDir, homeDir)
 
 	dbPath := strings.TrimSpace(os.Getenv("AGY_WATCHER_DB_PATH"))

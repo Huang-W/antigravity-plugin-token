@@ -1,4 +1,4 @@
-// Command agy-token-watcher runs the singleton Antigravity CLI token watcher daemon and provides query and status subcommands.
+// Command antigravity-plugin-token runs the singleton Antigravity CLI token watcher daemon and provides query and status subcommands.
 package main
 
 import (
@@ -22,10 +22,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/huang-w/antigravity-token-watcher/internal/config"
-	"github.com/huang-w/antigravity-token-watcher/internal/schema"
-	"github.com/huang-w/antigravity-token-watcher/internal/store"
-	"github.com/huang-w/antigravity-token-watcher/internal/watcher"
+	"github.com/Huang-W/antigravity-plugin-token/internal/config"
+	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
+	"github.com/Huang-W/antigravity-plugin-token/internal/store"
+	"github.com/Huang-W/antigravity-plugin-token/internal/watcher"
 )
 
 var version = "0.1.0"
@@ -58,7 +58,7 @@ func main() {
 	case "dump-command-usage":
 		err = runDumpCommandUsage(args)
 	case "version", "--version", "-v":
-		fmt.Printf("agy-token-watcher %s (%s/%s)\n", version, runtime.GOOS, runtime.GOARCH)
+		fmt.Printf("antigravity-plugin-token %s (%s/%s)\n", version, runtime.GOOS, runtime.GOARCH)
 		return
 	case "help", "-h", "--help":
 		printUsage(os.Stdout)
@@ -76,7 +76,7 @@ func main() {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: agy-token-watcher <command> [flags]")
+	fmt.Fprintln(w, "Usage: antigravity-plugin-token <command> [flags]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Commands:")
 	fmt.Fprintln(w, "  daemon              Run the singleton background watcher daemon")
@@ -359,7 +359,7 @@ func runDumpCommandUsage(args []string) error {
 }
 
 // parseTokensSlashCommand checks whether input begins with the /tokens or
-// /antigravity-token-watcher:tokens slash command (case-insensitive) followed
+// /agy-token:tokens slash command (case-insensitive) followed
 // by end-of-string or whitespace, and splits any trailing shell-style arguments.
 func parseTokensSlashCommand(input string) (cmd string, args []string, ok bool) {
 	trimmed := strings.TrimSpace(input)
@@ -368,7 +368,7 @@ func parseTokensSlashCommand(input string) (cmd string, args []string, ok bool) 
 	}
 	lower := strings.ToLower(trimmed)
 
-	for _, candidate := range []string{"/antigravity-token-watcher:tokens", "/tokens"} {
+	for _, candidate := range []string{"/agy-token:tokens", "/tokens"} {
 		if strings.HasPrefix(lower, candidate) {
 			tail := trimmed[len(candidate):]
 			if tail == "" {

@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/huang-w/antigravity-token-watcher/internal/config"
-	"github.com/huang-w/antigravity-token-watcher/internal/query"
-	"github.com/huang-w/antigravity-token-watcher/internal/store"
+	"github.com/Huang-W/antigravity-plugin-token/internal/config"
+	"github.com/Huang-W/antigravity-plugin-token/internal/query"
+	"github.com/Huang-W/antigravity-plugin-token/internal/store"
 )
 
 type parsedQuery struct {
@@ -227,7 +227,7 @@ func executeQuery(cfg config.Config, args []string, sessionConvID string) (strin
 			}
 		}
 		if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-			return "", "", fmt.Errorf("watcher database not found at %s: the watcher daemon has not initialized yet (start it with `agy-token-watcher daemon`)", dbPath)
+			return "", "", fmt.Errorf("watcher database not found at %s: the watcher daemon has not initialized yet (start it with `antigravity-plugin-token daemon`)", dbPath)
 		} else if err != nil {
 			return "", "", fmt.Errorf("stat database %s: %w", dbPath, err)
 		}

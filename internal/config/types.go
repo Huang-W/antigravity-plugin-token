@@ -1,4 +1,4 @@
-// Package config loads runtime configuration for agy-token-watcher from environment variables and default paths.
+// Package config loads runtime configuration for antigravity-plugin-token from environment variables and default paths.
 package config
 
 import "time"
@@ -6,7 +6,7 @@ import "time"
 // Config holds runtime configuration for the watcher daemon and CLI commands.
 type Config struct {
 	// DataDir is the directory for watcher state files (database, lock, and socket).
-	// Configured via PLUGIN_DATA (default: ~/.gemini/antigravity-cli/plugin_data/antigravity-token-watcher).
+	// Configured via PLUGIN_DATA (default: ~/.gemini/antigravity-cli/plugin_data/agy-token).
 	DataDir string
 
 	// DBPath is the filesystem path to the SQLite database file.

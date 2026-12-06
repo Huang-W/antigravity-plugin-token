@@ -1,6 +1,6 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
-  "name": "antigravity-token-watcher",
+  "name": "agy-token",
   "displayName": "Antigravity Token Watcher",
   "version": "0.1.0",
   "logo": "assets/logo.svg",

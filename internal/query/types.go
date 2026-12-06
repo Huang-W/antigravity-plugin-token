@@ -4,7 +4,7 @@ package query
 import (
 	"time"
 
-	"github.com/huang-w/antigravity-token-watcher/internal/schema"
+	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
 )
 
 // Options configures a sliding-window token usage query.
