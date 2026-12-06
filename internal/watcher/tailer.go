@@ -37,6 +37,17 @@ func NewTailer(brainDir string, st *store.Store, logger *slog.Logger) *Tailer {
 	}
 }
 
+// SetRetention configures the maximum age of token events retained by timestamp.
+// A non-positive duration disables timestamp-based pruning.
+func (t *Tailer) SetRetention(d time.Duration) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if d < 0 {
+		d = 0
+	}
+	t.retention = d
+}
+
 // ConversationIDFromPath extracts the conversation ID from a transcript path matching
 // .../brain/<conversation_id>/.system_generated/logs/transcript.jsonl
 // (or <dir>/<conversation_id>/.system_generated/logs/transcript.jsonl), returning ("", false) if unmatched.
@@ -217,6 +228,10 @@ func (t *Tailer) tailFileLocked(ctx context.Context, path, conversationID string
 	reader := bufio.NewReader(f)
 	newOffset := offset
 	var events []schema.TokenEvent
+	var cutoff time.Time
+	if t.retention > 0 {
+		cutoff = time.Now().UTC().Add(-t.retention)
+	}
 
 	for {
 		line, readErr := reader.ReadBytes('\n')
@@ -230,7 +245,9 @@ func (t *Tailer) tailFileLocked(ctx context.Context, path, conversationID string
 					"err", parseErr,
 				)
 			} else if ok {
-				events = append(events, *ev)
+				if cutoff.IsZero() || !ev.CreatedAt.Before(cutoff) {
+					events = append(events, *ev)
+				}
 			}
 			if readErr == io.EOF {
 				break

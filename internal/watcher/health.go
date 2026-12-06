@@ -20,6 +20,18 @@ const (
 func (t *Tailer) ScanAll(ctx context.Context) (int64, error) {
 	n, err := t.scanAll(ctx)
 	if err == nil {
+		t.mu.Lock()
+		retention := t.retention
+		t.mu.Unlock()
+		if retention > 0 {
+			cutoff := time.Now().UTC().Add(-retention)
+			pruned, pErr := t.store.PruneTokenEventsBefore(ctx, cutoff)
+			if pErr != nil {
+				t.logger.Warn("failed to prune expired token events", "err", pErr)
+			} else if pruned > 0 {
+				t.logger.Info("pruned expired token events", "count", pruned, "cutoff", cutoff.Format(time.RFC3339))
+			}
+		}
 		_ = t.store.SetMeta(ctx, MetaLastScanAt, time.Now().UTC().Format(time.RFC3339Nano))
 	}
 	return n, err

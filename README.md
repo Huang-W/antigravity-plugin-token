@@ -1,6 +1,6 @@
 # agy-token
 
-An Antigravity CLI (`agy`) plugin that watches `transcript.jsonl` conversation logs in the background, storing time-series token events in SQLite WAL for `/tokens` analytics.
+An Antigravity CLI (`agy`) plugin that watches `transcript.jsonl` conversation logs in the background, storing time-series token events in SQLite WAL for `/tokens` analytics. Uses prehooks to avoid token consumption on skill call.
 
 ![readme](./assets/images/2026-12-06_02-25.png)
 
@@ -126,6 +126,7 @@ By default, `/tokens` queries a 2-week (`14d`) lookback window in the local time
 | `AGY_WATCHER_DB_PATH` | `${PLUGIN_DATA}/watcher.db` | Explicit SQLite database file path override. |
 | `AGY_WATCHER_BRAIN_DIR` | `~/.gemini/antigravity-cli/brain` | Directory containing per-conversation `transcript.jsonl` files. |
 | `AGY_WATCHER_RESCAN_INTERVAL` | `1m` | Interval between periodic filesystem rescans of `AGY_WATCHER_BRAIN_DIR`. |
+| `AGY_WATCHER_RETENTION` | `365d` | Maximum age of stored `token_events` by timestamp (supports `1y`, `90d`, Go durations, or `0`/`none` to disable). |
 | `AGY_WATCHER_RELEASE_BASE_URL` | `https://github.com/Huang-W/antigravity-plugin-token/releases/download/v<version>` | Override base URL used by the launcher to auto-download release binaries and `checksums.txt`. |
 | `AGY_WATCHER_NO_DOWNLOAD` | `0` | Set to `1` to disable automatic GitHub Release binary download on startup. |
 | `NO_COLOR` | unset | When non-empty, disables ANSI color codes in chart output (`--no-color`). |

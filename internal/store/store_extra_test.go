@@ -70,3 +70,48 @@ func TestDistinctModels(t *testing.T) {
 		t.Fatalf("limit: %v", m)
 	}
 }
+
+func TestPruneTokenEventsBefore(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "w.db")
+	st, err := Open(dbPath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	cutoff := time.Date(2025, 12, 6, 0, 0, 0, 0, time.UTC)
+	if _, err := st.InsertTokenEvents(ctx, []schema.TokenEvent{
+		{ConversationID: "c1", StepIndex: 0, CreatedAt: cutoff.Add(-24 * time.Hour), Model: "m", TotalTokens: 10},
+		{ConversationID: "c1", StepIndex: 1, CreatedAt: cutoff.Add(-time.Nanosecond), Model: "m", TotalTokens: 20},
+		{ConversationID: "c1", StepIndex: 2, CreatedAt: cutoff, Model: "m", TotalTokens: 30},
+		{ConversationID: "c1", StepIndex: 3, CreatedAt: cutoff.Add(24 * time.Hour), Model: "m", TotalTokens: 40},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	deleted, err := st.PruneTokenEventsBefore(ctx, cutoff)
+	if err != nil {
+		t.Fatalf("PruneTokenEventsBefore: %v", err)
+	}
+	if deleted != 2 {
+		t.Fatalf("deleted = %d, want 2", deleted)
+	}
+
+	remaining, err := st.QueryTokenEvents(ctx, time.Time{}, time.Time{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 2 || remaining[0].StepIndex != 2 || remaining[1].StepIndex != 3 {
+		t.Fatalf("remaining = %+v, want step_index 2 and 3", remaining)
+	}
+
+	ro, err := Open(dbPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	if _, err := ro.PruneTokenEventsBefore(ctx, cutoff); err == nil {
+		t.Fatal("expected error calling PruneTokenEventsBefore on read-only store")
+	}
+}

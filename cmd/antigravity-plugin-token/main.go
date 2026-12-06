@@ -211,6 +211,7 @@ func runDaemon(args []string) error {
 	defer cancelWorkers()
 
 	tailer := watcher.NewTailer(cfg.BrainDir, st, logger)
+	tailer.SetRetention(cfg.Retention)
 
 	statusFn := func(sctx context.Context) (schema.WatcherStatus, error) {
 		ws, err := collectStoreStatus(sctx, st, cfg, os.Getpid(), startedAt)

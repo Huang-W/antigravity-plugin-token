@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -37,4 +38,21 @@ func (s *Store) DistinctModels(ctx context.Context, limit int) ([]string, error)
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// PruneTokenEventsBefore deletes stored token events with CreatedAt strictly before cutoff
+// and returns the number of deleted rows.
+func (s *Store) PruneTokenEventsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	if s.readOnly {
+		return 0, errors.New("store is read-only")
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM token_events WHERE created_at < ?`, cutoff.UTC().UnixNano())
+	if err != nil {
+		return 0, fmt.Errorf("prune token_events: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("prune token_events rows affected: %w", err)
+	}
+	return n, nil
 }

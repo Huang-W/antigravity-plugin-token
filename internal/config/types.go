@@ -28,4 +28,8 @@ type Config struct {
 	// RescanInterval is how often the watcher rescans BrainDir for new or updated transcripts.
 	// Configured via AGY_WATCHER_RESCAN_INTERVAL as a positive Go duration (default: 1m).
 	RescanInterval time.Duration
+
+	// Retention is the maximum age of token_events retained by timestamp.
+	// Configured via AGY_WATCHER_RETENTION (default: 365d; "0", "none", or "off" disables pruning).
+	Retention time.Duration
 }
