@@ -1,31 +1,33 @@
-# Antigravity Token Watcher
+# agy-token
 
 An Antigravity CLI (`agy`) plugin that watches `transcript.jsonl` conversation logs in the background, storing time-series token events in SQLite WAL for `/tokens` analytics.
+
+![readme](./assets/images/2026-12-06_02-25.png)
 
 ## Architecture & Directory Layout
 
 ```
 plugin/
-├─ plugin.json                         # Plugin manifest (antigravity-token-watcher)
+├─ plugin.json                         # Plugin manifest (agy-token)
 ├─ assets/
 │  └─ logo.svg                         # Plugin icon referenced by plugin.json
 ├─ hooks.json                          # SessionStart, PreInvocation (0-token /tokens), and PostInvocation hooks
 ├─ bin/
-│  └─ agy-token-watcher                # POSIX launcher (dispatches OS/arch binary or builds via Go fallback)
+│  └─ antigravity-plugin-token         # POSIX launcher (dispatches OS/arch binary or builds via Go fallback)
 ├─ sidecars/
 │  └─ token_watcher/
-│     └─ sidecar.json                  # Sidecar config invoking ${PLUGIN_ROOT}/bin/agy-token-watcher daemon
+│     └─ sidecar.json                  # Sidecar config invoking ${PLUGIN_ROOT}/bin/antigravity-plugin-token daemon
 └─ skills/
    └─ tokens/
       └─ SKILL.md                      # /tokens slash command skill
-cmd/agy-token-watcher/                 # Go CLI entrypoint (daemon, ensure-daemon, stop, restart, hook, query, status, dump-command-usage)
+cmd/antigravity-plugin-token/          # Go CLI entrypoint (daemon, ensure-daemon, stop, restart, hook, query, status, dump-command-usage)
 internal/                              # Config, schema, SQLite WAL store, watcher, query engine
 ```
 
-- **Auto-Spawn Hook + Managed Sidecar + Singleton Lock (`flock`)**: `plugin/hooks.json` registers a `SessionStart` hook (`./bin/agy-token-watcher ensure-daemon`) for `agy` CLI sessions that spawns a detached `daemon` process (`Setsid: true`, output redirected to `daemon.log`), alongside `plugin/sidecars/token_watcher/sidecar.json` for IDE/Hub. A file lock (`watcher.lock`) guarantees only one leader instance actively tails transcripts; any concurrent instances remain on standby until the leader exits.
-- **0-Token `PreInvocation` Hook & `PostInvocation` Usage Logging**: `plugin/hooks.json` also registers a `PreInvocation` hook (`./bin/agy-token-watcher hook pre-invocation`) that intercepts `/tokens` commands before any LLM turn, queries SQLite, injects the rendered output via `injectSteps` (`"terminationBehavior": "terminate"`), and logs the invocation to `command_usage` at 0 LLM tokens. A `PostInvocation` hook (`./bin/agy-token-watcher hook post-invocation`) logs fallback or model-handled `/tokens` executions to `command_usage`.
-- **Persistent Storage (SQLite WAL)**: Token events parsed from `~/.gemini/antigravity-cli/brain/*/transcript.jsonl` (via `fsnotify` + periodic rescan) and `/tokens` hook invocations (`command_usage`) are written to `watcher.db` in WAL mode under `~/.gemini/antigravity-cli/plugin_data/antigravity-token-watcher` (or `${PLUGIN_DATA}`).
-- **On-Demand `/tokens` Skill Fallback**: `plugin/skills/tokens/SKILL.md` provides a minimal fallback stub to `agy-token-watcher query` if the `PreInvocation` hook did not intercept, preserving `·` / `—` / `null` gaps when `agy` or the plugin was not running.
+- **Auto-Spawn Hook + Managed Sidecar + Singleton Lock (`flock`)**: `plugin/hooks.json` registers a `SessionStart` hook (`./bin/antigravity-plugin-token ensure-daemon`) for `agy` CLI sessions that spawns a detached `daemon` process (`Setsid: true`, output redirected to `daemon.log`), alongside `plugin/sidecars/token_watcher/sidecar.json` for IDE/Hub. A file lock (`watcher.lock`) guarantees only one leader instance actively tails transcripts; any concurrent instances remain on standby until the leader exits.
+- **0-Token `PreInvocation` Hook & `PostInvocation` Usage Logging**: `plugin/hooks.json` also registers a `PreInvocation` hook (`./bin/antigravity-plugin-token hook pre-invocation`) that intercepts `/tokens` commands before any LLM turn, queries SQLite, injects the rendered output via `injectSteps` (`"terminationBehavior": "terminate"`), and logs the invocation to `command_usage` at 0 LLM tokens. A `PostInvocation` hook (`./bin/antigravity-plugin-token hook post-invocation`) logs fallback or model-handled `/tokens` executions to `command_usage`.
+- **Persistent Storage (SQLite WAL)**: Token events parsed from `~/.gemini/antigravity-cli/brain/*/transcript.jsonl` (via `fsnotify` + periodic rescan) and `/tokens` hook invocations (`command_usage`) are written to `watcher.db` in WAL mode under `~/.gemini/antigravity-cli/plugin_data/agy-token` (or `${PLUGIN_DATA}`).
+- **On-Demand `/tokens` Skill Fallback**: `plugin/skills/tokens/SKILL.md` provides a minimal fallback stub to `antigravity-plugin-token query` if the `PreInvocation` hook did not intercept, preserving `·` / `—` / `null` gaps when `agy` or the plugin was not running.
 
 ## Build & Install
 
@@ -48,7 +50,7 @@ Validate and install the plugin bundle (`./plugin`):
 make install-plugin
 ```
 
-Or run the full one-step setup (`build-all`, `install-plugin`, and `agy plugin enable antigravity-token-watcher`):
+Or run the full one-step setup (`build-all`, `install-plugin`, and `agy plugin enable agy-token`):
 
 ```sh
 make setup
@@ -70,13 +72,13 @@ make clean
 
 ### Distribution & Prebuilt Binaries
 
-Compiled binaries (`plugin/bin/agy-token-watcher-*`) are gitignored so the repository stays source-only. When the platform binary is not bundled in `plugin/bin/`:
+Compiled binaries (`plugin/bin/antigravity-plugin-token-*`) are gitignored so the repository stays source-only. When the platform binary is not bundled in `plugin/bin/`:
 
-1. **Cached binary:** Reuses `${PLUGIN_DATA}/bin/agy-token-watcher-<os>-<arch>-v<version>` if already built or downloaded.
+1. **Cached binary:** Reuses `${PLUGIN_DATA}/bin/antigravity-plugin-token-<os>-<arch>-v<version>` if already built or downloaded.
 2. **Local repo Go fallback:** If running from a git checkout (`go.mod` present) and Go 1.22+ is installed, builds the binary locally into `${PLUGIN_DATA}/bin/`.
-3. **GitHub Release auto-download:** Downloads `agy-token-watcher-<os>-<arch>` and `checksums.txt` from `https://github.com/Huang-W/antigravity-plugin-token/releases/download/v<version>`, verifies the SHA256 checksum, and caches it into `${PLUGIN_DATA}/bin/`.
+3. **GitHub Release auto-download:** Downloads `antigravity-plugin-token-<os>-<arch>` and `checksums.txt` from `https://github.com/Huang-W/antigravity-plugin-token/releases/download/v<version>`, verifies the SHA256 checksum, and caches it into `${PLUGIN_DATA}/bin/`.
 
-To prepare assets for a GitHub Release (`dist/agy-token-watcher-*` and `dist/checksums.txt`), run:
+To prepare assets for a GitHub Release (`dist/antigravity-plugin-token-*` and `dist/checksums.txt`), run:
 
 ```sh
 make release-assets
@@ -85,13 +87,13 @@ make release-assets
 If all resolution paths fail (for example, offline without a bundled binary or Go fallback), the launcher exits with:
 
 ```text
-agy-token-watcher: missing prebuilt binary (agy-token-watcher-linux-amd64)
-  expected: /path/to/plugin/bin/agy-token-watcher-linux-amd64
-  download: https://github.com/Huang-W/antigravity-plugin-token/releases/download/v0.1.0/agy-token-watcher-linux-amd64
-  cause:    failed to download https://github.com/Huang-W/antigravity-plugin-token/releases/download/v0.1.0/agy-token-watcher-linux-amd64
+antigravity-plugin-token: missing prebuilt binary (antigravity-plugin-token-linux-amd64)
+  expected: /path/to/plugin/bin/antigravity-plugin-token-linux-amd64
+  download: https://github.com/Huang-W/antigravity-plugin-token/releases/download/v0.1.0/antigravity-plugin-token-linux-amd64
+  cause:    failed to download https://github.com/Huang-W/antigravity-plugin-token/releases/download/v0.1.0/antigravity-plugin-token-linux-amd64
             (local fallback builds from a repo checkout require Go 1.22+)
   fix:      run `make build-all && make reinstall-plugin` from the repo,
-            or install a release bundle containing plugin/bin/agy-token-watcher-linux-amd64
+            or install a release bundle containing plugin/bin/antigravity-plugin-token-linux-amd64
   docs:     https://github.com/Huang-W/antigravity-plugin-token#build--install
 ```
 
@@ -112,13 +114,13 @@ By default, `/tokens` queries a 2-week (`14d`) lookback window in the local time
 - `/tokens --window 30d --format csv`
 - `/tokens status` / `/tokens status --json`
 - `/tokens help` (or `/tokens --help`)
-- `agy-token-watcher version` / `agy-token-watcher stop` / `agy-token-watcher restart` (CLI version and daemon lifecycle management)
+- `antigravity-plugin-token version` / `antigravity-plugin-token stop` / `antigravity-plugin-token restart` (CLI version and daemon lifecycle management)
 
 ## Environment Variables
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `PLUGIN_DATA` | `~/.gemini/antigravity-cli/plugin_data/antigravity-token-watcher` | Base state directory for `watcher.db`, `watcher.lock`, `watcher.sock`, and `daemon.log`. |
+| `PLUGIN_DATA` | `~/.gemini/antigravity-cli/plugin_data/agy-token` | Base state directory for `watcher.db`, `watcher.lock`, `watcher.sock`, and `daemon.log`. |
 | `AGY_WATCHER_DB_PATH` | `${PLUGIN_DATA}/watcher.db` | Explicit SQLite database file path override. |
 | `AGY_WATCHER_BRAIN_DIR` | `~/.gemini/antigravity-cli/brain` | Directory containing per-conversation `transcript.jsonl` files. |
 | `AGY_WATCHER_RESCAN_INTERVAL` | `1m` | Interval between periodic filesystem rescans of `AGY_WATCHER_BRAIN_DIR`. |
