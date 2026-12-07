@@ -47,11 +47,11 @@ validate_json() {
 sha256_file() {
   local path="$1"
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "${path}" | awk '{print $1}'
+    sha256sum < "${path}" | awk '{sub(/^\\/, "", $1); print $1}' | tr -d '\r'
   elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "${path}" | awk '{print $1}'
+    shasum -a 256 < "${path}" | awk '{sub(/^\\/, "", $1); print $1}' | tr -d '\r'
   elif command -v openssl >/dev/null 2>&1; then
-    openssl dgst -sha256 "${path}" | awk '{print $NF}'
+    openssl dgst -sha256 < "${path}" | awk '{print $NF}' | tr -d '\r'
   else
     echo "error: no SHA256 tool available (sha256sum, shasum, or openssl)" >&2
     return 1
