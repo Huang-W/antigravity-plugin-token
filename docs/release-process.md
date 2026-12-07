@@ -1,26 +1,23 @@
 # Release & Promotion Process
 
-This repository uses a two-phase, tag-gated release pipeline in [`.github/workflows/release.yml`](../.github/workflows/release.yml) to guarantee that:
-
-1. Source code version metadata, Git tags, and compiled release binaries always match.
-2. A release is verified end-to-end with `agy` against its live GitHub Release URL before it is promoted to `latest`.
-
 ---
 
-## Why Version Alignment Matters
+## Step-by-Step Release Instructions
 
-When `agy-token` is installed from source (without prebuilt binaries in `plugin/bin/`), the POSIX launcher ([`plugin/bin/antigravity-plugin-token`](../plugin/bin/antigravity-plugin-token)) reads `"version"` from [`plugin/plugin.json`](../plugin/plugin.json) (falling back to its hardcoded `VERSION` if unreadable) and downloads:
-
-```text
-https://github.com/Huang-W/antigravity-plugin-token/releases/download/v<VERSION>/antigravity-plugin-token-<OS>-<ARCH>[.exe]
-https://github.com/Huang-W/antigravity-plugin-token/releases/download/v<VERSION>/checksums.txt
-```
-
-Because Git tags are immutable pointers to a commit, **version files must be updated on `main` before the `vX.Y.Z` tag is created**. Three source locations must stay in sync with the tag:
-
-- [`plugin/plugin.json`](../plugin/plugin.json) (`"version": "X.Y.Z"`)
-- [`cmd/antigravity-plugin-token/main.go`](../cmd/antigravity-plugin-token/main.go) (`var version = "X.Y.Z"`)
-- [`plugin/bin/antigravity-plugin-token`](../plugin/bin/antigravity-plugin-token) (`VERSION="X.Y.Z"` fallback)
+1. **Open the Release-Prep PR**:
+   - In GitHub Actions, select **Release** -> **Run workflow**, enter `version` (for example `0.2.0`), and run it.
+   - Alternatively, using GitHub CLI:
+     ```sh
+     gh workflow run release.yml -f version=0.2.0
+     ```
+2. **Review and merge** the generated `chore(release): prepare v0.2.0` pull request into `main` once CI passes.
+3. **Tag `main` and push the tag**:
+   ```sh
+   git checkout main && git pull --ff-only
+   git tag -a v0.2.0 -m "Release v0.2.0"
+   git push origin v0.2.0
+   ```
+4. **Monitor the `Release` workflow** on the `v0.2.0` tag until `promote-release` completes.
 
 ---
 
@@ -65,25 +62,6 @@ promote-release  (skipped automatically if tag has a `-prerelease` suffix)
 
 ---
 
-## Step-by-Step Release Instructions
-
-1. **Open the Release-Prep PR**:
-   - In GitHub Actions, select **Release** -> **Run workflow**, enter `version` (for example `0.2.0`), and run it.
-   - Alternatively, using GitHub CLI:
-     ```sh
-     gh workflow run release.yml -f version=0.2.0
-     ```
-2. **Review and merge** the generated `chore(release): prepare v0.2.0` pull request into `main` once CI passes.
-3. **Tag `main` and push the tag**:
-   ```sh
-   git checkout main && git pull --ff-only
-   git tag -a v0.2.0 -m "Release v0.2.0"
-   git push origin v0.2.0
-   ```
-4. **Monitor the `Release` workflow** on the `v0.2.0` tag until `promote-release` completes.
-
----
-
 ## How the Promotion Gate Works
 
 - **Why prerelease instead of draft?**
@@ -103,10 +81,3 @@ promote-release  (skipped automatically if tag has a `-prerelease` suffix)
   The `latest` release remains untouched at the previous good version. Inspect the failed step:
   - If the failure was transient (such as an `agy` installer or GitHub network hiccup), re-run the failed job in GitHub Actions.
   - If the failure uncovered a packaging or launcher bug, delete the prerelease (`gh release delete vX.Y.Z --yes`) and tag, fix on `main`, and re-release.
-
----
-
-## Credentials & Permissions
-
-- **`prepare-release-pr`** uses the same GitHub App credentials as [`.github/workflows/weekly-updates.yml`](../.github/workflows/weekly-updates.yml): repository variable `vars.UPDATE_BOT_APP_ID` and secret `secrets.UPDATE_BOT_PRIVATE_KEY` (falling back to `github.token` when not configured). Using a GitHub App token ensures PR creation works smoothly with branch protection on `main` and triggers standard `pull_request` CI checks on the release PR.
-- **Tag-triggered jobs** (`verify-and-build`, `publish-prerelease`, `verify-agy-load`, `promote-release`) use `github.token` with `contents: write` scoped strictly to `publish-prerelease` and `promote-release`.

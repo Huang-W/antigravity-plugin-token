@@ -45,8 +45,8 @@ If all resolution paths fail (for example, offline without a bundled binary or G
 ```text
 antigravity-plugin-token: missing prebuilt binary (antigravity-plugin-token-linux-amd64)
   expected: /path/to/plugin/bin/antigravity-plugin-token-linux-amd64
-  download: https://github.com/Huang-W/antigravity-plugin-token/releases/download/v0.1.0/antigravity-plugin-token-linux-amd64
-  cause:    failed to download https://github.com/Huang-W/antigravity-plugin-token/releases/download/v0.1.0/antigravity-plugin-token-linux-amd64
+  download: https://github.com/Huang-W/antigravity-plugin-token/releases/download/v0.2.0/antigravity-plugin-token-linux-amd64
+  cause:    failed to download https://github.com/Huang-W/antigravity-plugin-token/releases/download/v0.2.0/antigravity-plugin-token-linux-amd64
             (local fallback builds from a repo checkout require Go 1.22+)
   fix:      run `make build-all && make reinstall-plugin` from the repo,
             or install a release bundle containing plugin/bin/antigravity-plugin-token-linux-amd64
