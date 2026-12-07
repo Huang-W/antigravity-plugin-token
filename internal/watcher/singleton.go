@@ -65,6 +65,26 @@ func AcquireLeader(ctx context.Context, lockPath string) (*Singleton, error) {
 	}, nil
 }
 
+func lockFileBlocking(ctx context.Context, f *os.File) error {
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		locked, err := tryLockFile(ctx, f)
+		if err != nil {
+			return err
+		}
+		if locked {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
 // Release unlocks the advisory flock and closes the underlying lock file.
 // Calling Release on a nil Singleton or an already-released Singleton is a no-op and returns nil.
 func (s *Singleton) Release() error {

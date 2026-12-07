@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"syscall"
-	"time"
 	"unsafe"
 )
 
@@ -47,26 +46,6 @@ func tryLockFile(ctx context.Context, f *os.File) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("non-blocking LockFileEx: %w", err)
-}
-
-func lockFileBlocking(ctx context.Context, f *os.File) error {
-	ticker := time.NewTicker(50 * time.Millisecond)
-	defer ticker.Stop()
-
-	for {
-		locked, err := tryLockFile(ctx, f)
-		if err != nil {
-			return err
-		}
-		if locked {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
-	}
 }
 
 func unlockFile(f *os.File) error {
