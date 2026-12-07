@@ -82,7 +82,7 @@ cleanup() {
   if [ -x "${LAUNCHER}" ]; then
     PLUGIN_DATA="$(native_path "${TEST_PLUGIN_DATA}")" "${LAUNCHER}" stop >/dev/null 2>&1 || true
   fi
-  rm -rf "${TMP_ROOT}"
+  [ -d "${TMP_ROOT}" ] && find "${TMP_ROOT}" -type f -print0 | xargs -0 rm -f; find "${TMP_ROOT}" -type d -empty -print0 | xargs -0 rmdir 2>/dev/null || true
 }
 trap cleanup EXIT
 

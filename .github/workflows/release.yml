@@ -326,7 +326,7 @@ jobs:
           VERSION: ${{ needs.verify-and-build.outputs.version }}
         run: |
           WORK_DIR="$(mktemp -d)"
-          trap 'rm -rf "${WORK_DIR}"' EXIT
+          trap '[ -d "${WORK_DIR}" ] && find "${WORK_DIR}" -type f -print0 | xargs -0 rm -f; find "${WORK_DIR}" -type d -empty -print0 | xargs -0 rmdir 2>/dev/null || true' EXIT
 
           curl -fsSL "https://github.com/${{ github.repository }}/archive/refs/tags/${TAG}.tar.gz" \
             | tar -xz -C "${WORK_DIR}"
