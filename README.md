@@ -21,26 +21,19 @@ An Antigravity CLI (`agy`) plugin that watches `transcript.jsonl` conversation l
 <a id="build--install"></a>
 ## Installation
 
-### From a Repository Checkout
-
-Validate, build, install, and enable the plugin in one step:
+### Using agy
 
 ```sh
+agy plugin install https://github.com/Huang-W/antigravity-plugin-token
+```
+
+### Local install
+
+```sh
+git clone https://github.com/Huang-W/antigravity-plugin-token.git
+cd antigravity-plugin-token
 make setup
 ```
-
-Or run the individual install/uninstall targets:
-
-```sh
-make build            # Build native binary into plugin/bin/ (or `make build-all` for all 6 targets)
-make install-plugin   # Validate and install ./plugin with `agy`
-make reinstall-plugin # Uninstall, reinstall, enable, and restart daemon
-make uninstall-plugin # Disable and uninstall `agy-token`
-```
-
-### Automatic Binary Download (Source-Only Install)
-
-Compiled binaries (`plugin/bin/antigravity-plugin-token-*`) are gitignored so the repository stays source-only. When `./plugin` is installed without a prebuilt binary in `plugin/bin/`, the launcher resolves the binary automatically (cached binary -> local Go 1.22+ build -> GitHub Release download + SHA-256 verification). See [Architecture & Binary Distribution](docs/architecture.md) for the full resolution order and offline troubleshooting.
 
 ## `/tokens` Usage
 
