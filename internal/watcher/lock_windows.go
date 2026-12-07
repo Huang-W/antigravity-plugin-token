@@ -22,13 +22,16 @@ const (
 	lockfileFailImmediately = 0x00000001
 	lockfileExclusiveLock   = 0x00000002
 	errLockViolation        = syscall.Errno(33) // ERROR_LOCK_VIOLATION
+	// Lock a 1-byte sentinel far beyond EOF so Windows mandatory byte-range
+	// locks do not block os.ReadFile/ReadLockPID from reading the PID at offset 0.
+	lockOffsetHigh = 0x7FFFFFFF
 )
 
 func tryLockFile(ctx context.Context, f *os.File) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	var ol syscall.Overlapped
+	ol := syscall.Overlapped{OffsetHigh: lockOffsetHigh}
 	r1, _, err := procLockFileEx.Call(
 		f.Fd(),
 		uintptr(lockfileExclusiveLock|lockfileFailImmediately),
@@ -67,7 +70,7 @@ func lockFileBlocking(ctx context.Context, f *os.File) error {
 }
 
 func unlockFile(f *os.File) error {
-	var ol syscall.Overlapped
+	ol := syscall.Overlapped{OffsetHigh: lockOffsetHigh}
 	r1, _, err := procUnlockFileEx.Call(
 		f.Fd(),
 		0,

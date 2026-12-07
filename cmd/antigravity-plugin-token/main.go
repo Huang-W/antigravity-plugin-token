@@ -413,6 +413,15 @@ func parseTokensSlashCommand(input string) (cmd string, args []string, ok bool) 
 		return "", nil, false
 	}
 	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "/plan") {
+		rest := trimmed[len("/plan"):]
+		if rest != "" {
+			if r, _ := utf8.DecodeRuneInString(rest); unicode.IsSpace(r) {
+				trimmed = strings.TrimSpace(rest)
+				lower = strings.ToLower(trimmed)
+			}
+		}
+	}
 
 	for _, candidate := range []string{"/agy-token:tokens", "/tokens"} {
 		if strings.HasPrefix(lower, candidate) {

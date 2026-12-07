@@ -231,7 +231,7 @@ json_escape() {
 if [ "${1-}" = "hook" ] && [ "${2-}" = "pre-invocation" ]; then
   HOOK_IN="$(cat 2>/dev/null || true)"
   HOOK_LOW="$(printf '%s' "${HOOK_IN}" | tr '[:upper:]' '[:lower:]')"
-  if printf '%s' "${HOOK_LOW}" | grep -Eq '"lastuserinput"[[:space:]]*:[[:space:]]*"[[:space:]]*(/agy-token:tokens|/tokens)([[:space:]"]|$)' \
+  if printf '%s' "${HOOK_LOW}" | grep -Eq '"lastuserinput"[[:space:]]*:[[:space:]]*"[[:space:]]*(/plan[[:space:]]+)?(/agy-token:tokens|/tokens)([[:space:]"]|$)' \
     && ! printf '%s' "${HOOK_LOW}" | grep -Eq '"invocationnum"[[:space:]]*:[[:space:]]*[1-9]'; then
     ESC_NAME="$(json_escape "${BIN_NAME}")"
     ESC_PATH="$(json_escape "${BIN_PATH}")"

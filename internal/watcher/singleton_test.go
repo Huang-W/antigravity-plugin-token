@@ -20,6 +20,7 @@ func TestAcquireLeaderHandoffAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first AcquireLeader failed: %v", err)
 	}
+	defer leader1.Release()
 
 	rawPID, err := os.ReadFile(lockPath)
 	if err != nil {
@@ -28,6 +29,9 @@ func TestAcquireLeaderHandoffAndCancel(t *testing.T) {
 	pid, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
 	if err != nil || pid != os.Getpid() {
 		t.Fatalf("lockfile PID = %q, want %d (err=%v)", string(rawPID), os.Getpid(), err)
+	}
+	if gotPID, err := ReadLockPID(lockPath); err != nil || gotPID != os.Getpid() {
+		t.Fatalf("ReadLockPID(%q) = (%d, %v), want (%d, nil)", lockPath, gotPID, err, os.Getpid())
 	}
 
 	// Standby with short timeout should cancel cleanly while leader1 holds lock.
