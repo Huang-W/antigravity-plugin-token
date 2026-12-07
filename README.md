@@ -135,6 +135,27 @@ By default, `/tokens` queries a 2-week (`14d`) lookback window in the local time
 | `NO_COLOR` | unset | When non-empty, disables ANSI color codes in chart output (`--no-color`). |
 | `COLUMNS` / `LINES` | auto-detected (`100x30` fallback) | Terminal dimensions fallback when `TIOCGWINSZ` ioctl is unavailable. |
 
+## Continuous Integration
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push to `main` and pull request:
+
+- **Lint & Cross-OS `go vet`**: verifies `gofmt`, shell script syntax, and `go vet ./...` across all 6 `GOOS`/`GOARCH` targets.
+- **Native Test Matrix**: runs Go unit tests and end-to-end plugin smoke tests (`scripts/ci-smoke-test.sh`) across:
+  - `linux/amd64` (`ubuntu-latest`)
+  - `linux/arm64` (`ubuntu-24.04-arm`)
+  - `darwin/amd64` (`macos-15-intel`)
+  - `darwin/arm64` (`macos-15`)
+  - `windows/amd64` (`windows-latest`)
+  - `windows/arm64` (`windows-11-arm`)
+- **Release Assets**: builds all 6 cross-compiled binaries via `make release-assets` and verifies `dist/checksums.txt`.
+
+To run the end-to-end plugin smoke test locally:
+
+```bash
+make build
+bash scripts/ci-smoke-test.sh
+```
+
 ## License
 
 Released into the public domain under [The Unlicense](LICENSE).

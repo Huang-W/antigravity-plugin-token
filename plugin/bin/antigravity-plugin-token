@@ -23,6 +23,14 @@ case "${RAW_OS}" in
 esac
 
 RAW_ARCH="$(uname -m)"
+if [ "${OS}" = "windows" ]; then
+  WIN_ARCH="$(printf '%s' "${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}" | tr '[:upper:]' '[:lower:]')"
+  case "${WIN_ARCH}" in
+    arm64|aarch64)
+      RAW_ARCH="arm64"
+      ;;
+  esac
+fi
 case "${RAW_ARCH}" in
   x86_64|amd64)
     ARCH="amd64"
