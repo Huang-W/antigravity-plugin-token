@@ -6,7 +6,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,26 +18,10 @@ import (
 	"github.com/Huang-W/antigravity-plugin-token/internal/watcher"
 )
 
-type parsedQuery struct {
-	opts   query.Options
-	format string
-	dbPath string
-	help   bool
-}
-
 var valueQueryFlags = map[string]bool{
 	"window": true, "metric": true, "model": true,
 	"format": true, "db": true,
 	"tz": true, "conversation": true, "width": true,
-}
-
-// presetWindows lists the supported lookback window presets.
-var presetWindows = map[string]time.Duration{
-	"24h": 24 * time.Hour,
-	"7d":  7 * 24 * time.Hour,
-	"14d": 14 * 24 * time.Hour,
-	"30d": 30 * 24 * time.Hour,
-	"all": 0,
 }
 
 func isHelpArg(s string) bool {
@@ -74,7 +60,7 @@ func parseQueryArgs(args []string, sessionConvID string) (parsedQuery, error) {
 	fs := flag.NewFlagSet("query", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 
-	windowFlag := fs.String("window", "14d", "window preset: 24h, today, 7d, 14d, 30d, or all")
+	windowFlag := fs.String("window", "14d", "lookback window: today, all, or <N>h, <N>d, <N>w, <N>mo (e.g. 24h, 7d, 2w, 3mo)")
 	metricFlag := fs.String("metric", "total", "token metric: total, input, output, or cache_read")
 	modelFlag := fs.String("model", "", "filter events by model substring or glob")
 	formatFlag := fs.String("format", "chart", "output format: chart, table, json, or csv")
@@ -116,19 +102,21 @@ func parseQueryArgs(args []string, sessionConvID string) (parsedQuery, error) {
 			}
 			fmtStr = low
 			fmtSetByPos = true
-		case "today", "24h", "7d", "14d", "30d", "all":
-			if explicit["window"] || winSetByPos {
-				return parsedQuery{}, fmt.Errorf("conflicting window argument %q (run /tokens help for usage)", tok)
-			}
-			winStr = low
-			winSetByPos = true
 		default:
-			return parsedQuery{}, fmt.Errorf("unknown argument %q (valid windows: 24h, today, 7d, 14d, 30d, all; run /tokens help for usage)", tok)
+			if isWindowSpec(low) {
+				if explicit["window"] || winSetByPos {
+					return parsedQuery{}, fmt.Errorf("conflicting window argument %q (run /tokens help for usage)", tok)
+				}
+				winStr = low
+				winSetByPos = true
+				continue
+			}
+			return parsedQuery{}, fmt.Errorf("unknown argument %q (valid windows: today, all, or <N>h, <N>d, <N>w, <N>mo; run /tokens help for usage)", tok)
 		}
 	}
 
 	now := time.Now().In(loc)
-	windowDur, windowLabel, err := resolveWindowPreset(winStr, now, loc)
+	windowDur, windowLabel, err := parseWindowSpec(winStr, now, loc)
 	if err != nil {
 		return parsedQuery{}, err
 	}
@@ -173,8 +161,16 @@ func parseQueryArgs(args []string, sessionConvID string) (parsedQuery, error) {
 	}, nil
 }
 
-func resolveWindowPreset(raw string, now time.Time, loc *time.Location) (time.Duration, string, error) {
+func isWindowSpec(raw string) bool {
+	_, _, err := parseWindowSpec(raw, time.Now().UTC(), time.UTC)
+	return err == nil
+}
+
+func parseWindowSpec(raw string, now time.Time, loc *time.Location) (time.Duration, string, error) {
 	low := strings.ToLower(strings.TrimSpace(raw))
+	if low == "all" {
+		return 0, "", nil
+	}
 	if low == "today" {
 		y, m, d := now.Date()
 		midnight := time.Date(y, m, d, 0, 0, 0, 0, loc)
@@ -184,11 +180,44 @@ func resolveWindowPreset(raw string, now time.Time, loc *time.Location) (time.Du
 		}
 		return dur, "today", nil
 	}
-	dur, ok := presetWindows[low]
-	if !ok {
-		return 0, "", fmt.Errorf("invalid --window %q (valid presets: 24h, today, 7d, 14d, 30d, all)", raw)
+
+	type unitSpec struct {
+		suffix string
+		unit   time.Duration
 	}
-	return dur, "", nil
+	for _, u := range []unitSpec{
+		{suffix: "mo"},
+		{suffix: "w", unit: 7 * 24 * time.Hour},
+		{suffix: "d", unit: 24 * time.Hour},
+		{suffix: "h", unit: time.Hour},
+	} {
+		if !strings.HasSuffix(low, u.suffix) {
+			continue
+		}
+		numStr := strings.TrimSuffix(low, u.suffix)
+		n, err := strconv.Atoi(numStr)
+		if err != nil || n <= 0 {
+			break
+		}
+		label := fmt.Sprintf("%d%s", n, u.suffix)
+		if u.suffix == "mo" {
+			// Guard against time.Duration overflow (~290 years).
+			if n > 1200 {
+				return 0, "", fmt.Errorf("window %q is too large", raw)
+			}
+			dur := now.Sub(now.AddDate(0, -n, 0))
+			if dur <= 0 {
+				return 0, "", fmt.Errorf("window %q is too large", raw)
+			}
+			return dur, label, nil
+		}
+		if int64(n) > math.MaxInt64/int64(u.unit) {
+			return 0, "", fmt.Errorf("window %q overflows duration", raw)
+		}
+		return time.Duration(n) * u.unit, label, nil
+	}
+
+	return 0, "", fmt.Errorf("invalid --window %q (use today, all, or <N>h, <N>d, <N>w, <N>mo, e.g. 24h, 7d, 2w, 3mo)", raw)
 }
 
 func parseTimezone(raw string) (*time.Location, error) {
@@ -285,11 +314,11 @@ Usage:
   /tokens help
 
 Shorthands (combinable in any order):
-  24h | today | 7d | 14d | 30d | all   Window preset (default 14d, auto-bucketed)
-  chart | table | json | csv           Output format (default chart; chart graph caps at 14d, tables show full window)
+  <N>h | <N>d | <N>w | <N>mo | today | all   Window (default 14d, auto-bucketed; e.g. 6h, 3d, 2w, 3mo)
+  chart | table | json | csv                 Output format (default chart; chart graph caps at 14d, tables show full window)
 
 Flags:
-  --window <preset>          Window preset: 24h, today, 7d, 14d, 30d, all (default "14d")
+  --window <spec>            Window: today, all, or <N>h, <N>d, <N>w, <N>mo (default "14d")
   --metric <name>            Token metric: total, input, output, cache_read (default "total")
   --model <pattern>          Filter by model substring or glob (e.g. "*claude*")
   --session                  Filter to the current conversation

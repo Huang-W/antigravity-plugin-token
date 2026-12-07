@@ -7,16 +7,6 @@ import (
 	"strings"
 )
 
-const stackedBarWidth = 50
-
-// Segment describes a single slice of a horizontal stacked bar chart.
-type Segment struct {
-	Label string
-	Value float64
-	Glyph string
-	Color string
-}
-
 // RenderStackedBar renders a horizontal stacked bar of total width `width` using the
 // largest-remainder allocation method, followed by an inline percentage legend.
 // Tiny non-zero segments are clamped to at least 1 character so they remain visible.

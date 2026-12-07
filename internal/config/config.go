@@ -8,11 +8,6 @@ import (
 	"time"
 )
 
-const (
-	defaultRescanInterval = 1 * time.Minute
-	defaultRetention      = 365 * 24 * time.Hour
-)
-
 // Load builds a Config from environment variables and default paths.
 //
 // It resolves the user's home directory via os.UserHomeDir (falling back to "."
@@ -21,10 +16,10 @@ const (
 // time.ParseDuration and fall back to defaults when unset, invalid, or <= 0:
 //
 //   - PLUGIN_DATA: DataDir (default ~/.gemini/antigravity-cli/plugin_data/agy-token)
-//   - AGY_WATCHER_DB_PATH: DBPath (default <DataDir>/watcher.db)
-//   - AGY_WATCHER_BRAIN_DIR: BrainDir (default ~/.gemini/antigravity-cli/brain)
-//   - AGY_WATCHER_RESCAN_INTERVAL: RescanInterval (default 1m)
-//   - AGY_WATCHER_RETENTION: Retention (default 365d; 0/none/off disables)
+//   - AGY_TOKEN_DB_PATH: DBPath (default <DataDir>/watcher.db)
+//   - AGY_TOKEN_BRAIN_DIR: BrainDir (default ~/.gemini/antigravity-cli/brain)
+//   - AGY_TOKEN_RESCAN_INTERVAL: RescanInterval (default 1m)
+//   - AGY_TOKEN_RETENTION: Retention (default 365d; 0/none/off disables)
 func Load() Config {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
@@ -34,14 +29,14 @@ func Load() Config {
 	dataDir := envOrDefault("PLUGIN_DATA", filepath.Join(homeDir, ".gemini", "antigravity-cli", "plugin_data", "agy-token"))
 	dataDir = expandHome(dataDir, homeDir)
 
-	dbPath := strings.TrimSpace(os.Getenv("AGY_WATCHER_DB_PATH"))
+	dbPath := strings.TrimSpace(os.Getenv("AGY_TOKEN_DB_PATH"))
 	if dbPath == "" {
 		dbPath = filepath.Join(dataDir, "watcher.db")
 	} else {
 		dbPath = expandHome(dbPath, homeDir)
 	}
 
-	brainDir := envOrDefault("AGY_WATCHER_BRAIN_DIR", filepath.Join(homeDir, ".gemini", "antigravity-cli", "brain"))
+	brainDir := envOrDefault("AGY_TOKEN_BRAIN_DIR", filepath.Join(homeDir, ".gemini", "antigravity-cli", "brain"))
 	brainDir = expandHome(brainDir, homeDir)
 
 	return Config{
@@ -50,8 +45,8 @@ func Load() Config {
 		LockPath:       filepath.Join(dataDir, "watcher.lock"),
 		SocketPath:     filepath.Join(dataDir, "watcher.sock"),
 		BrainDir:       brainDir,
-		RescanInterval: parseDurationEnv("AGY_WATCHER_RESCAN_INTERVAL", defaultRescanInterval),
-		Retention:      parseRetentionEnv("AGY_WATCHER_RETENTION", defaultRetention),
+		RescanInterval: parseDurationEnv("AGY_TOKEN_RESCAN_INTERVAL", defaultRescanInterval),
+		Retention:      parseRetentionEnv("AGY_TOKEN_RETENTION", defaultRetention),
 	}
 }
 

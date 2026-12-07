@@ -10,6 +10,13 @@ import (
 	"github.com/Huang-W/antigravity-plugin-token/internal/store"
 )
 
+const defaultRescanInterval = 1 * time.Minute
+
+// Watcher meta keys recording daemon health for status reporting.
+const (
+	MetaLastScanAt = "last_scan_at"
+)
+
 // Singleton represents an exclusive advisory flock held on a lock file by the active leader process.
 type Singleton struct {
 	file *os.File
@@ -23,5 +30,6 @@ type Tailer struct {
 	store     *store.Store
 	logger    *slog.Logger
 	retention time.Duration
+	reloadCh  chan time.Duration
 	mu        sync.Mutex
 }

@@ -22,8 +22,6 @@ import (
 	"github.com/fsnotify/fsnotify"
 )
 
-const defaultRescanInterval = 1 * time.Minute
-
 // NewTailer constructs a Tailer that watches brainDir and persists parsed token events to st.
 // If logger is nil, log output is discarded.
 func NewTailer(brainDir string, st *store.Store, logger *slog.Logger) *Tailer {
@@ -34,7 +32,39 @@ func NewTailer(brainDir string, st *store.Store, logger *slog.Logger) *Tailer {
 		brainDir: filepath.Clean(brainDir),
 		store:    st,
 		logger:   logger,
+		reloadCh: make(chan time.Duration, 1),
 	}
+}
+
+// Reload updates runtime-configurable tailer settings and notifies Run to
+// reset its rescan ticker and rescan immediately.
+func (t *Tailer) Reload(brainDir string, retention, rescanInterval time.Duration) {
+	t.mu.Lock()
+	if strings.TrimSpace(brainDir) != "" {
+		t.brainDir = filepath.Clean(brainDir)
+	}
+	if retention < 0 {
+		retention = 0
+	}
+	t.retention = retention
+	t.mu.Unlock()
+
+	if rescanInterval <= 0 {
+		rescanInterval = defaultRescanInterval
+	}
+	if t.reloadCh != nil {
+		select {
+		case <-t.reloadCh:
+		default:
+		}
+		t.reloadCh <- rescanInterval
+	}
+}
+
+func (t *Tailer) getBrainDir() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.brainDir
 }
 
 // SetRetention configures the maximum age of token events retained by timestamp.
@@ -69,7 +99,11 @@ func ConversationIDFromPath(path string) (string, bool) {
 }
 
 func (t *Tailer) conversationIDForPath(path string) (string, bool) {
-	rel, err := filepath.Rel(t.brainDir, filepath.Clean(path))
+	return conversationIDForPathInRoot(t.getBrainDir(), path)
+}
+
+func conversationIDForPathInRoot(brainDir, path string) (string, bool) {
+	rel, err := filepath.Rel(brainDir, filepath.Clean(path))
 	if err != nil {
 		return "", false
 	}
@@ -143,6 +177,7 @@ func (t *Tailer) scanDirLocked(ctx context.Context, root string) (int64, error) 
 		return 0, fmt.Errorf("stat %s: %w", root, err)
 	}
 
+	brainDir := t.brainDir
 	var totalInserted int64
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if ctx.Err() != nil {
@@ -158,7 +193,7 @@ func (t *Tailer) scanDirLocked(ctx context.Context, root string) (int64, error) 
 		if d.IsDir() {
 			return nil
 		}
-		convID, ok := t.conversationIDForPath(path)
+		convID, ok := conversationIDForPathInRoot(brainDir, path)
 		if !ok {
 			return nil
 		}
@@ -317,14 +352,18 @@ func (t *Tailer) Run(ctx context.Context, rescanInterval time.Duration) error {
 		})
 	}
 
-	addWatches(t.brainDir)
-	if _, err := os.Stat(t.brainDir); errors.Is(err, fs.ErrNotExist) {
-		// Watch parent dir if it exists so creation of brainDir itself is observed immediately.
-		parent := filepath.Dir(t.brainDir)
-		if _, pErr := os.Stat(parent); pErr == nil {
-			_ = watcher.Add(parent)
+	ensureParentWatch := func(root string) {
+		addWatches(root)
+		if _, err := os.Stat(root); errors.Is(err, fs.ErrNotExist) {
+			// Watch parent dir if it exists so creation of brainDir itself is observed immediately.
+			parent := filepath.Dir(root)
+			if _, pErr := os.Stat(parent); pErr == nil {
+				_ = watcher.Add(parent)
+			}
 		}
 	}
+
+	ensureParentWatch(t.getBrainDir())
 
 	ticker := time.NewTicker(rescanInterval)
 	defer ticker.Stop()
@@ -333,13 +372,23 @@ func (t *Tailer) Run(ctx context.Context, rescanInterval time.Duration) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case newInterval := <-t.reloadCh:
+			if newInterval <= 0 {
+				newInterval = defaultRescanInterval
+			}
+			ticker.Reset(newInterval)
+			ensureParentWatch(t.getBrainDir())
+			if _, err := t.ScanAll(ctx); err != nil && ctx.Err() == nil {
+				t.logger.Warn("transcript rescan after reload failed", "err", err)
+			}
 		case event, ok := <-watcher.Events:
 			if !ok {
 				return nil
 			}
+			curBrainDir := t.getBrainDir()
 			if event.Has(fsnotify.Create) {
 				cleanedName := filepath.Clean(event.Name)
-				if cleanedName == t.brainDir || strings.HasPrefix(cleanedName, t.brainDir+string(filepath.Separator)) {
+				if cleanedName == curBrainDir || strings.HasPrefix(cleanedName, curBrainDir+string(filepath.Separator)) {
 					if info, err := os.Stat(cleanedName); err == nil && info.IsDir() {
 						addWatches(cleanedName)
 						t.mu.Lock()
@@ -350,7 +399,7 @@ func (t *Tailer) Run(ctx context.Context, rescanInterval time.Duration) error {
 				}
 			}
 			if event.Has(fsnotify.Write) || event.Has(fsnotify.Create) {
-				if convID, ok := t.conversationIDForPath(event.Name); ok {
+				if convID, ok := conversationIDForPathInRoot(curBrainDir, event.Name); ok {
 					if _, err := t.tailFile(ctx, event.Name, convID); err != nil && ctx.Err() == nil {
 						t.logger.Warn("failed to tail modified transcript", "path", event.Name, "err", err)
 					}
@@ -362,7 +411,7 @@ func (t *Tailer) Run(ctx context.Context, rescanInterval time.Duration) error {
 			}
 			t.logger.Warn("fsnotify watcher error", "err", wErr)
 		case <-ticker.C:
-			addWatches(t.brainDir)
+			ensureParentWatch(t.getBrainDir())
 			if _, err := t.ScanAll(ctx); err != nil && ctx.Err() == nil {
 				t.logger.Warn("periodic transcript rescan failed", "err", err)
 			}

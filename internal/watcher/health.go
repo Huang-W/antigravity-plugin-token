@@ -9,11 +9,6 @@ import (
 	"time"
 )
 
-// Watcher meta keys recording daemon health for status reporting.
-const (
-	MetaLastScanAt = "last_scan_at"
-)
-
 // ScanAll walks brainDir and incrementally tails every discovered transcript.jsonl file,
 // returning the total number of newly inserted token events. If brainDir does not exist, it
 // returns (0, nil). A successful scan records last_scan_at in watcher_meta.

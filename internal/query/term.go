@@ -6,16 +6,6 @@ import (
 	"strings"
 )
 
-const (
-	defaultTerminalWidth     = 100
-	defaultTerminalHeight    = 30
-	terminalHorizontalMargin = 4
-	minContentWidth          = 50
-	maxContentWidth          = 140
-	minGraphHeight           = 18
-	maxGraphHeight           = 28
-)
-
 // DetectTerminalSize returns the best-effort terminal dimensions (width, height)
 // in character cells. It queries OS terminal size via ioctl (stdout, stderr, /dev/tty),
 // honors positive COLUMNS and LINES environment overrides, and falls back to

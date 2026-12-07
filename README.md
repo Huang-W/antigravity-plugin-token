@@ -106,7 +106,7 @@ When invoked via `agy` (`PreInvocation` hook) for `/tokens`, the same error is r
 By default, `/tokens` queries a 2-week (`14d`) lookback window in the local timezone (`--tz local`) with auto-selected buckets and `--format chart`, rendering a multi-series `asciigraph` line chart of token usage by model (top 3 + `other`, clamped to the latest 14 days), a horizontal stacked bar + table for token breakdown by type (`Cache Read`, `Input`, `Output`), and a full-window `By Model` table. Tables (`table`, `json`, `csv`, and `By Model`) support longer windows such as `30d` and `all`.
 
 - `/tokens` (defaults to `--window 14d --format chart --tz local`)
-- `/tokens 24h` / `/tokens today` / `/tokens 7d table` (positional shorthands in any order: `24h`, `today`, `7d`, `14d`, `30d`, `all`, `chart|table|json|csv`)
+- `/tokens 24h` / `/tokens today` / `/tokens 2w table` / `/tokens 3mo` (positional shorthands in any order: `<N>h`, `<N>d`, `<N>w`, `<N>mo`, `today`, `all`, `chart|table|json|csv`)
 - `/tokens --session` (filter to the current conversation; use `--conversation <id-or-prefix>` on the CLI)
 - `/tokens --metric <total|input|output|cache_read>` (select which token metric to plot and rank)
 - `/tokens --model <pattern>` (filter events by model substring or glob, e.g. `*claude*`)
@@ -123,12 +123,15 @@ By default, `/tokens` queries a 2-week (`14d`) lookback window in the local time
 | Variable | Default | Description |
 | --- | --- | --- |
 | `PLUGIN_DATA` | `~/.gemini/antigravity-cli/plugin_data/agy-token` | Base state directory for `watcher.db`, `watcher.lock`, `watcher.sock`, and `daemon.log`. |
-| `AGY_WATCHER_DB_PATH` | `${PLUGIN_DATA}/watcher.db` | Explicit SQLite database file path override. |
-| `AGY_WATCHER_BRAIN_DIR` | `~/.gemini/antigravity-cli/brain` | Directory containing per-conversation `transcript.jsonl` files. |
-| `AGY_WATCHER_RESCAN_INTERVAL` | `1m` | Interval between periodic filesystem rescans of `AGY_WATCHER_BRAIN_DIR`. |
-| `AGY_WATCHER_RETENTION` | `365d` | Maximum age of stored `token_events` by timestamp (supports `1y`, `90d`, Go durations, or `0`/`none` to disable). |
-| `AGY_WATCHER_RELEASE_BASE_URL` | `https://github.com/Huang-W/antigravity-plugin-token/releases/download/v<version>` | Override base URL used by the launcher to auto-download release binaries and `checksums.txt`. |
-| `AGY_WATCHER_NO_DOWNLOAD` | `0` | Set to `1` to disable automatic GitHub Release binary download on startup. |
+| `AGY_TOKEN_DB_PATH` | `${PLUGIN_DATA}/watcher.db` | Explicit SQLite database file path override. |
+| `AGY_TOKEN_BRAIN_DIR` | `~/.gemini/antigravity-cli/brain` | Directory containing per-conversation `transcript.jsonl` files. |
+| `AGY_TOKEN_RESCAN_INTERVAL` | `1m` | Interval between periodic filesystem rescans of `AGY_TOKEN_BRAIN_DIR`. |
+| `AGY_TOKEN_RETENTION` | `365d` | Maximum age of stored `token_events` by timestamp (supports `1y`, `90d`, Go durations, or `0`/`none` to disable). |
+| `AGY_TOKEN_DOWNLOAD_URL` | `https://github.com/Huang-W/antigravity-plugin-token/releases/download/v<version>` | Override base URL used by the launcher to auto-download release binaries and `checksums.txt`. |
+| `AGY_TOKEN_DOWNLOAD_PROTOCOL` | `https` (from URL) | Override URL protocol/scheme (e.g., `http`, `https`) used by the launcher when downloading release binaries. |
+| `AGY_TOKEN_DOWNLOAD_PORT` | unset (from URL) | Override port used by the launcher when downloading release binaries from HTTP/HTTPS URLs. |
+| `AGY_TOKEN_DOWNLOAD_INSECURE` | `0` | Set to `1`, `true`, or `yes` to disable TLS certificate verification when downloading release binaries. |
+| `AGY_TOKEN_NO_DOWNLOAD` | `0` | Set to `1` to disable automatic GitHub Release binary download on startup. |
 | `NO_COLOR` | unset | When non-empty, disables ANSI color codes in chart output (`--no-color`). |
 | `COLUMNS` / `LINES` | auto-detected (`100x30` fallback) | Terminal dimensions fallback when `TIOCGWINSZ` ioctl is unavailable. |
 

@@ -57,7 +57,64 @@ fi
 STATE_DIR="${PLUGIN_DATA:-${HOME}/.gemini/antigravity-cli/plugin_data/agy-token}"
 CACHE_DIR="${STATE_DIR}/bin"
 CACHE_BIN="${CACHE_DIR}/antigravity-plugin-token-${OS}-${ARCH}-v${VERSION}${BIN_EXT}"
-RELEASE_BASE_URL="${AGY_WATCHER_RELEASE_BASE_URL:-https://github.com/Huang-W/antigravity-plugin-token/releases/download/v${VERSION}}"
+RELEASE_BASE_URL="${AGY_TOKEN_DOWNLOAD_URL:-https://github.com/Huang-W/antigravity-plugin-token/releases/download/v${VERSION}}"
+RELEASE_BASE_URL="${RELEASE_BASE_URL%/}"
+
+if [ -n "${AGY_TOKEN_DOWNLOAD_PROTOCOL:-}" ]; then
+  _proto="${AGY_TOKEN_DOWNLOAD_PROTOCOL%://}"
+  _proto="${_proto%:}"
+  case "${RELEASE_BASE_URL}" in
+    *://*)
+      RELEASE_BASE_URL="${_proto}://${RELEASE_BASE_URL#*://}"
+      ;;
+    *)
+      RELEASE_BASE_URL="${_proto}://${RELEASE_BASE_URL}"
+      ;;
+  esac
+fi
+
+if [ -n "${AGY_TOKEN_DOWNLOAD_PORT:-}" ]; then
+  case "${RELEASE_BASE_URL}" in
+    file://*)
+      ;;
+    *://*)
+      _scheme="${RELEASE_BASE_URL%%://*}"
+      _rest="${RELEASE_BASE_URL#*://}"
+      case "${_rest}" in
+        */*)
+          _auth="${_rest%%/*}"
+          _path="/${_rest#*/}"
+          ;;
+        *)
+          _auth="${_rest}"
+          _path=""
+          ;;
+      esac
+      case "${_auth}" in
+        \[*\]:*)
+          _host="${_auth%\]:*}]"
+          ;;
+        \[*\])
+          _host="${_auth}"
+          ;;
+        *:*)
+          _host="${_auth%:*}"
+          ;;
+        *)
+          _host="${_auth}"
+          ;;
+      esac
+      RELEASE_BASE_URL="${_scheme}://${_host}:${AGY_TOKEN_DOWNLOAD_PORT}${_path}"
+      ;;
+  esac
+fi
+
+INSECURE_TLS=0
+case "$(printf '%s' "${AGY_TOKEN_DOWNLOAD_INSECURE:-0}" | tr '[:upper:]' '[:lower:]')" in
+  1|true|yes)
+    INSECURE_TLS=1
+    ;;
+esac
 
 # 2. Cached binary (from prior auto-download or local fallback build)
 if [ -x "${CACHE_BIN}" ]; then
@@ -84,11 +141,19 @@ download_file() {
   _url="$1"
   _dest="$2"
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --connect-timeout 5 --max-time 25 -o "${_dest}" "${_url}" >/dev/null 2>&1
+    if [ "${INSECURE_TLS}" = "1" ]; then
+      curl -fsSLk --connect-timeout 5 --max-time 25 -o "${_dest}" "${_url}" >/dev/null 2>&1
+    else
+      curl -fsSL --connect-timeout 5 --max-time 25 -o "${_dest}" "${_url}" >/dev/null 2>&1
+    fi
     return $?
   fi
   if command -v wget >/dev/null 2>&1; then
-    wget -q --timeout=25 -O "${_dest}" "${_url}" >/dev/null 2>&1
+    if [ "${INSECURE_TLS}" = "1" ]; then
+      wget -q --no-check-certificate --timeout=25 -O "${_dest}" "${_url}" >/dev/null 2>&1
+    else
+      wget -q --timeout=25 -O "${_dest}" "${_url}" >/dev/null 2>&1
+    fi
     return $?
   fi
   return 127
@@ -112,8 +177,8 @@ sha256_file() {
 }
 
 # 4. Auto-download prebuilt release binary + SHA256 verification
-FAIL_REASON="auto-download disabled (AGY_WATCHER_NO_DOWNLOAD=1)"
-if [ "${AGY_WATCHER_NO_DOWNLOAD:-0}" != "1" ]; then
+FAIL_REASON="auto-download disabled (AGY_TOKEN_NO_DOWNLOAD=1)"
+if [ "${AGY_TOKEN_NO_DOWNLOAD:-0}" != "1" ]; then
   if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
     FAIL_REASON="neither curl nor wget is available for auto-download"
   elif ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1 && ! command -v openssl >/dev/null 2>&1; then
