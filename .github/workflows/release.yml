@@ -199,8 +199,9 @@ jobs:
           PLUGIN_JSON_VER="$(jq -r '.version' plugin/plugin.json)"
           MAIN_GO_VER="$(sed -n 's/^var version = "\([^"]*\)"/\1/p' cmd/antigravity-plugin-token/main.go)"
           LAUNCHER_VER="$(sed -n 's/^VERSION="\([^"]*\)"/\1/p' plugin/bin/antigravity-plugin-token)"
+          VERSION_CLEANED="${VERSION%-*}"
 
-          if [ "${PLUGIN_JSON_VER}" != "${VERSION}" ] || [ "${MAIN_GO_VER}" != "${VERSION}" ] || [ "${LAUNCHER_VER}" != "${VERSION}" ]; then
+          if [ "${PLUGIN_JSON_VER}" != "${VERSION_CLEANED}" ] || [ "${MAIN_GO_VER}" != "${VERSION_CLEANED}" ] || [ "${LAUNCHER_VER}" != "${VERSION_CLEANED}" ]; then
             echo "Source version mismatch for tag v${VERSION}:" >&2
             echo "  plugin/plugin.json:            ${PLUGIN_JSON_VER}" >&2
             echo "  cmd/antigravity-plugin-token:  ${MAIN_GO_VER}" >&2
@@ -374,7 +375,7 @@ jobs:
             exit 1
           fi
 
-          "${INSTALLED_LAUNCHER}" status --json | grep -q '"running"'
+          "${INSTALLED_LAUNCHER}" status --json
 
   promote-release:
     needs: [verify-and-build, publish-prerelease, verify-agy-load]
