@@ -248,7 +248,7 @@ if [ "${1-}" = "hook" ] && [ "${2-}" = "pre-invocation" ]; then
     ESC_PATH="$(json_escape "${BIN_PATH}")"
     ESC_URL="$(json_escape "${RELEASE_BASE_URL}/${BIN_NAME}")"
     ESC_REASON="$(json_escape "${FAIL_REASON}")"
-    printf '{"injectSteps":[{"userMessage":"error: missing prebuilt binary (%s)\\n  expected: %s\\n  download: %s\\n  cause:    %s\\n            (local fallback builds from a repo checkout require Go 1.22+)\\n  fix:      run `make build-all && make reinstall-plugin` from the repo,\\n            or install a release bundle containing plugin/bin/%s\\n  docs:     https://github.com/Huang-W/antigravity-plugin-token#build--install"}],"terminationBehavior":"terminate"}\n' \
+    printf '{"injectSteps":[{"userMessage":"error: missing prebuilt binary (%s)\\n  expected: %s\\n  download: %s\\n  cause:    %s\\n            (local fallback builds from a repo checkout require Go 1.27+)\\n  fix:      run `make build-all && make reinstall-plugin` from the repo,\\n            or install a release bundle containing plugin/bin/%s\\n  docs:     https://github.com/Huang-W/antigravity-plugin-token#build--install"}],"terminationBehavior":"terminate"}\n' \
       "${ESC_NAME}" "${ESC_PATH}" "${ESC_URL}" "${ESC_REASON}" "${ESC_NAME}"
     exit 0
   fi
@@ -265,7 +265,7 @@ printf 'antigravity-plugin-token: missing prebuilt binary (%s)\n' "${BIN_NAME}" 
 printf '  expected: %s\n' "${BIN_PATH}" >&2
 printf '  download: %s\n' "${RELEASE_BASE_URL}/${BIN_NAME}" >&2
 printf '  cause:    %s\n' "${FAIL_REASON}" >&2
-printf '            (local fallback builds from a repo checkout require Go 1.22+)\n' >&2
+printf '            (local fallback builds from a repo checkout require Go 1.27+)\n' >&2
 printf '  fix:      run `make build-all && make reinstall-plugin` from the repo,\n' >&2
 printf '            or install a release bundle containing plugin/bin/%s\n' "${BIN_NAME}" >&2
 printf '  docs:     https://github.com/Huang-W/antigravity-plugin-token#build--install\n' >&2

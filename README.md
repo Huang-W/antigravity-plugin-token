@@ -1,10 +1,13 @@
 # agy-token
 
+[![CI](https://github.com/Huang-W/antigravity-plugin-token/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Huang-W/antigravity-plugin-token/actions/workflows/ci.yml)
+[![Go Version](https://img.shields.io/github/go-mod/go-version/Huang-W/antigravity-plugin-token)](go.mod)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/Huang-W/antigravity-plugin-token?include_prereleases)](https://github.com/Huang-W/antigravity-plugin-token/releases)
+
 An Antigravity CLI (`agy`) plugin that watches `transcript.jsonl` conversation logs in the background, storing time-series token events in SQLite WAL for `/tokens` analytics. Uses prehooks to avoid token consumption on skill call.
 
 ![readme](./assets/images/2026-12-06_02-25.png)
-
-*Not tested on mac or windows*
 
 ## Architecture & Directory Layout
 
@@ -148,6 +151,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs a 3-stage build-once pipeline o
   - `windows/amd64` (`windows-latest`)
   - `windows/arm64` (`windows-11-arm`)
 - **`package`**: downloads `built-binaries`, generates and verifies `dist/checksums.txt`, and uploads the `release-assets` artifact.
+- **Weekly Updates** (`.github/workflows/weekly-updates.yml`): runs every Monday at 09:00 UTC to check for Go toolchain, Go module, and Antigravity (`agy`) updates and opens a PR (using `UPDATE_BOT_APP_ID` / `UPDATE_BOT_PRIVATE_KEY` when configured) if no open update PR already exists.
 
 To run the end-to-end plugin smoke test locally:
 
@@ -158,4 +162,4 @@ bash scripts/ci-smoke-test.sh
 
 ## License
 
-Released into the public domain under [The Unlicense](LICENSE).
+Licensed under the [Apache License 2.0](LICENSE).
