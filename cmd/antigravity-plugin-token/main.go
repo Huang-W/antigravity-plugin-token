@@ -165,8 +165,12 @@ func runDaemon(args []string) error {
 		Level: slog.LevelInfo,
 	}))
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
+
+	sigIntCh := make(chan os.Signal, 1)
+	signal.Notify(sigIntCh, syscall.SIGINT)
+	defer signal.Stop(sigIntCh)
 
 	standbyTimer := time.AfterFunc(150*time.Millisecond, func() {
 		logger.Info("standing by for singleton leader lock", "lock_path", cfg.LockPath)
@@ -210,11 +214,15 @@ func runDaemon(args []string) error {
 	workerCtx, cancelWorkers := context.WithCancel(ctx)
 	defer cancelWorkers()
 
+	var cfgMu sync.RWMutex
 	tailer := watcher.NewTailer(cfg.BrainDir, st, logger)
 	tailer.SetRetention(cfg.Retention)
 
 	statusFn := func(sctx context.Context) (schema.WatcherStatus, error) {
-		ws, err := collectStoreStatus(sctx, st, cfg, os.Getpid(), startedAt)
+		cfgMu.RLock()
+		curCfg := cfg
+		cfgMu.RUnlock()
+		ws, err := collectStoreStatus(sctx, st, curCfg, os.Getpid(), startedAt)
 		if err != nil {
 			return schema.WatcherStatus{}, err
 		}
@@ -224,6 +232,32 @@ func runDaemon(args []string) error {
 
 	var wg sync.WaitGroup
 	errCh := make(chan error, 2)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		watchConfigReload(workerCtx, sigIntCh, func(newCfg config.Config) {
+			cfgMu.Lock()
+			if newCfg.DataDir != cfg.DataDir || newCfg.DBPath != cfg.DBPath ||
+				newCfg.LockPath != cfg.LockPath || newCfg.SocketPath != cfg.SocketPath {
+				logger.Warn("ignored immutable path change on SIGINT reload; restart daemon to apply",
+					"data_dir", newCfg.DataDir,
+					"db_path", newCfg.DBPath,
+				)
+			}
+			cfg.BrainDir = newCfg.BrainDir
+			cfg.RescanInterval = newCfg.RescanInterval
+			cfg.Retention = newCfg.Retention
+			cfgMu.Unlock()
+
+			tailer.Reload(newCfg.BrainDir, newCfg.Retention, newCfg.RescanInterval)
+			logger.Info("reloaded configuration on SIGINT",
+				"brain_dir", newCfg.BrainDir,
+				"rescan_interval", newCfg.RescanInterval,
+				"retention", newCfg.Retention,
+			)
+		})
+	}()
 
 	runWorker := func(name string, fn func() error) {
 		wg.Add(1)
@@ -256,6 +290,17 @@ func runDaemon(args []string) error {
 		}
 	}
 	return firstErr
+}
+
+func watchConfigReload(ctx context.Context, sigCh <-chan os.Signal, onReload func(config.Config)) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-sigCh:
+			onReload(config.Load())
+		}
+	}
 }
 
 func runQuery(args []string) error {
@@ -368,6 +413,15 @@ func parseTokensSlashCommand(input string) (cmd string, args []string, ok bool) 
 		return "", nil, false
 	}
 	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "/plan") {
+		rest := trimmed[len("/plan"):]
+		if rest != "" {
+			if r, _ := utf8.DecodeRuneInString(rest); unicode.IsSpace(r) {
+				trimmed = strings.TrimSpace(rest)
+				lower = strings.ToLower(trimmed)
+			}
+		}
+	}
 
 	for _, candidate := range []string{"/agy-token:tokens", "/tokens"} {
 		if strings.HasPrefix(lower, candidate) {

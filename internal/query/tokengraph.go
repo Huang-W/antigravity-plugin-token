@@ -10,17 +10,6 @@ import (
 	"github.com/guptarohit/asciigraph"
 )
 
-const maxGraphWindowDays = 14
-
-// ANSI foreground color codes shared across token graph and stacked bar renderers.
-const (
-	ansiReset  = "\033[0m"
-	ansiRed    = "\033[31m"
-	ansiGreen  = "\033[32m"
-	ansiYellow = "\033[33m"
-	ansiBlue   = "\033[34m"
-)
-
 // seriesBaseColors assigns base ANSI colors to up to 4 model series (top 3 + "other").
 var seriesBaseColors = []asciigraph.AnsiColor{
 	asciigraph.Blue,

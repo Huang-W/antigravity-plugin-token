@@ -1,0 +1,162 @@
+name: Weekly Updates
+
+on:
+  schedule:
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: weekly-updates
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  check-updates:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate GitHub App token
+        id: app_token
+        if: ${{ vars.UPDATE_BOT_APP_ID != '' }}
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.UPDATE_BOT_APP_ID }}
+          private-key: ${{ secrets.UPDATE_BOT_PRIVATE_KEY }}
+
+      - name: Check for existing open update PR
+        id: check_pr
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token || github.token }}
+        run: |
+          OPEN_PR="$(gh pr list --repo "${{ github.repository }}" --state open --head "chore/weekly-updates" --json number --jq '.[0].number // empty')"
+          if [ -n "${OPEN_PR}" ]; then
+            echo "An open weekly update PR (#${OPEN_PR}) already exists; skipping."
+            echo "skip=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "skip=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Checkout
+        if: ${{ steps.check_pr.outputs.skip != 'true' }}
+        uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app_token.outputs.token || github.token }}
+          ref: main
+
+      - name: Setup Go
+        if: ${{ steps.check_pr.outputs.skip != 'true' }}
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check for Go toolchain update
+        id: go_update
+        if: ${{ steps.check_pr.outputs.skip != 'true' }}
+        run: |
+          LATEST_GO="$(curl -fsSL 'https://go.dev/VERSION?m=text' | head -n 1 | sed 's/^go//; s/[[:space:]]//g')"
+          CURRENT_GO="$(awk '/^go[[:space:]]+/ { print $2; exit }' go.mod)"
+          echo "Current Go: ${CURRENT_GO}, Latest Go: ${LATEST_GO}"
+          if [ -n "${LATEST_GO}" ] && [ -n "${CURRENT_GO}" ] && [ "${LATEST_GO}" != "${CURRENT_GO}" ]; then
+            NEWER="$(printf '%s\n%s\n' "${CURRENT_GO}" "${LATEST_GO}" | sort -V | tail -n 1)"
+            if [ "${NEWER}" = "${LATEST_GO}" ]; then
+              go mod edit -go="${LATEST_GO}"
+              MINOR_GO="$(printf '%s' "${LATEST_GO}" | awk -F. '{ print $1 "." $2 }')"
+              if [ -n "${MINOR_GO}" ]; then
+                sed -i -E "s/require Go [0-9]+\.[0-9]+\+/require Go ${MINOR_GO}+/g" plugin/bin/antigravity-plugin-token
+              fi
+              echo "updated=true" >> "${GITHUB_OUTPUT}"
+              echo "summary=Go ${CURRENT_GO} -> ${LATEST_GO}" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
+          fi
+          echo "updated=false" >> "${GITHUB_OUTPUT}"
+
+      - name: Check for Go module updates
+        id: mod_update
+        if: ${{ steps.check_pr.outputs.skip != 'true' }}
+        env:
+          GOTOOLCHAIN: auto
+        run: |
+          BEFORE_HASH="$(sha256sum go.mod go.sum | sha256sum | awk '{print $1}')"
+          go get -u ./...
+          go mod tidy
+          AFTER_HASH="$(sha256sum go.mod go.sum | sha256sum | awk '{print $1}')"
+          if [ "${BEFORE_HASH}" != "${AFTER_HASH}" ]; then
+            echo "updated=true" >> "${GITHUB_OUTPUT}"
+            echo "summary=Updated Go modules (go.mod / go.sum)" >> "${GITHUB_OUTPUT}"
+          else
+            echo "updated=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Check for Antigravity (agy) update
+        id: agy_update
+        if: ${{ steps.check_pr.outputs.skip != 'true' }}
+        run: |
+          set +e
+          curl -fsSL https://antigravity.google/cli/install.sh | bash
+          INSTALL_RC=$?
+          set -e
+          export PATH="${HOME}/.local/bin:${HOME}/.antigravity/bin:${PATH}"
+          if [ "${INSTALL_RC}" -ne 0 ] || ! command -v agy >/dev/null 2>&1; then
+            echo "agy CLI unavailable in runner; skipping agy version check."
+            echo "updated=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          LATEST_AGY="$(agy --version 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+          CURRENT_AGY="$(tr -d '[:space:]' < .agy-version 2>/dev/null || true)"
+          echo "Current agy: ${CURRENT_AGY}, Latest agy: ${LATEST_AGY}"
+          if [ -n "${LATEST_AGY}" ] && [ "${LATEST_AGY}" != "${CURRENT_AGY}" ]; then
+            NEWER="$(printf '%s\n%s\n' "${CURRENT_AGY:-0.0.0}" "${LATEST_AGY}" | sort -V | tail -n 1)"
+            if [ "${NEWER}" = "${LATEST_AGY}" ]; then
+              agy plugin validate --strict ./plugin
+              printf '%s\n' "${LATEST_AGY}" > .agy-version
+              echo "updated=true" >> "${GITHUB_OUTPUT}"
+              echo "summary=Antigravity CLI ${CURRENT_AGY:-none} -> ${LATEST_AGY}" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
+          fi
+          echo "updated=false" >> "${GITHUB_OUTPUT}"
+
+      - name: Verify changes and open PR
+        if: ${{ steps.check_pr.outputs.skip != 'true' }}
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token || github.token }}
+          GOTOOLCHAIN: auto
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "No updates found."
+            exit 0
+          fi
+
+          go vet ./...
+          go test -count=1 -race ./...
+
+          git config user.name "agy-token-updater[bot]"
+          git config user.email "agy-token-updater[bot]@users.noreply.github.com"
+          git checkout -B chore/weekly-updates
+          git add -A
+          git commit -m "chore: weekly dependency and toolchain updates"
+          git push --force-with-lease origin chore/weekly-updates
+
+          BODY_LINES=""
+          if [ "${{ steps.go_update.outputs.updated }}" = "true" ]; then
+            BODY_LINES="${BODY_LINES}- ${{ steps.go_update.outputs.summary }}\n"
+          fi
+          if [ "${{ steps.mod_update.outputs.updated }}" = "true" ]; then
+            BODY_LINES="${BODY_LINES}- ${{ steps.mod_update.outputs.summary }}\n"
+          fi
+          if [ "${{ steps.agy_update.outputs.updated }}" = "true" ]; then
+            BODY_LINES="${BODY_LINES}- ${{ steps.agy_update.outputs.summary }}\n"
+          fi
+
+          PR_BODY="$(printf "Automated weekly update check:\n\n%b\nVerified with \`go vet ./...\` and \`go test -count=1 -race ./...\`." "${BODY_LINES}")"
+          gh pr create \
+            --repo "${{ github.repository }}" \
+            --base main \
+            --head chore/weekly-updates \
+            --title "chore: weekly dependency and toolchain updates" \
+            --body "${PR_BODY}"

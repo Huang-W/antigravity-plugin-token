@@ -44,6 +44,7 @@ func TestParseDurationExt(t *testing.T) {
 		{input: "7d", want: 7 * 24 * time.Hour},
 		{input: "30d", want: 30 * 24 * time.Hour},
 		{input: "2w", want: 14 * 24 * time.Hour},
+		{input: "3mo", want: 90 * 24 * time.Hour},
 		{input: "1w2d12h", want: (9*24 + 12) * time.Hour},
 		{input: "", wantErr: true},
 		{input: "0", wantErr: true},

@@ -73,6 +73,36 @@ func TestParseTokensSlashCommand(t *testing.T) {
 			input:  "   \t\n ",
 			wantOK: false,
 		},
+		{
+			name:    "plan_mode_bare_tokens",
+			input:   "/plan /tokens",
+			wantCmd: "/tokens",
+			wantOK:  true,
+		},
+		{
+			name:     "plan_mode_namespaced_with_flags",
+			input:    "/plan /agy-token:tokens 72h --format table",
+			wantCmd:  "/agy-token:tokens",
+			wantArgs: []string{"72h", "--format", "table"},
+			wantOK:   true,
+		},
+		{
+			name:     "plan_mode_uppercase_extra_spaces",
+			input:    "  /PLAN   /TOKENS --format json  ",
+			wantCmd:  "/tokens",
+			wantArgs: []string{"--format", "json"},
+			wantOK:   true,
+		},
+		{
+			name:   "plan_mode_plain_prompt",
+			input:  "/plan please run /tokens",
+			wantOK: false,
+		},
+		{
+			name:   "plan_prefix_without_boundary",
+			input:  "/planner /tokens",
+			wantOK: false,
+		},
 	}
 
 	for _, tc := range cases {
@@ -278,4 +308,20 @@ func TestHandlePostInvocation(t *testing.T) {
 			t.Fatalf("expected 0 command_usage rows, got %d", len(events))
 		}
 	})
+}
+
+func TestHandlePreInvocationPlanModeShortCircuit(t *testing.T) {
+	cfg, _ := openTempHookStore(t)
+	out := handlePreInvocation(cfg, schema.HookInput{
+		ConversationID: "conv-plan",
+		LastUserInput:  "/plan /tokens 24h",
+		HookEventName:  "PreInvocation",
+		InvocationNum:  0,
+	})
+	if out.TerminationBehavior != "terminate" {
+		t.Fatalf("TerminationBehavior = %q, want %q", out.TerminationBehavior, "terminate")
+	}
+	if len(out.InjectSteps) == 0 || strings.TrimSpace(out.InjectSteps[0].UserMessage) == "" {
+		t.Fatalf("expected non-empty InjectSteps, got %+v", out.InjectSteps)
+	}
 }

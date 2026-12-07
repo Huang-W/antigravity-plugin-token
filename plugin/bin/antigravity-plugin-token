@@ -23,6 +23,24 @@ case "${RAW_OS}" in
 esac
 
 RAW_ARCH="$(uname -m)"
+if [ "${OS}" = "windows" ]; then
+  WIN_ARCH="$(printf '%s' "${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}" | tr '[:upper:]' '[:lower:]')"
+  case "${WIN_ARCH}" in
+    arm64|aarch64)
+      RAW_ARCH="arm64"
+      ;;
+    *)
+      if command -v reg.exe >/dev/null 2>&1; then
+        REG_ARCH="$(MSYS_NO_PATHCONV=1 reg.exe query 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' /v PROCESSOR_ARCHITECTURE 2>/dev/null | tr -d '\r' | awk 'toupper($1) == "PROCESSOR_ARCHITECTURE" { print tolower($NF); exit }')"
+        case "${REG_ARCH}" in
+          arm64|aarch64)
+            RAW_ARCH="arm64"
+            ;;
+        esac
+      fi
+      ;;
+  esac
+fi
 case "${RAW_ARCH}" in
   x86_64|amd64)
     ARCH="amd64"
@@ -57,7 +75,64 @@ fi
 STATE_DIR="${PLUGIN_DATA:-${HOME}/.gemini/antigravity-cli/plugin_data/agy-token}"
 CACHE_DIR="${STATE_DIR}/bin"
 CACHE_BIN="${CACHE_DIR}/antigravity-plugin-token-${OS}-${ARCH}-v${VERSION}${BIN_EXT}"
-RELEASE_BASE_URL="${AGY_WATCHER_RELEASE_BASE_URL:-https://github.com/Huang-W/antigravity-plugin-token/releases/download/v${VERSION}}"
+RELEASE_BASE_URL="${AGY_TOKEN_DOWNLOAD_URL:-https://github.com/Huang-W/antigravity-plugin-token/releases/download/v${VERSION}}"
+RELEASE_BASE_URL="${RELEASE_BASE_URL%/}"
+
+if [ -n "${AGY_TOKEN_DOWNLOAD_PROTOCOL:-}" ]; then
+  _proto="${AGY_TOKEN_DOWNLOAD_PROTOCOL%://}"
+  _proto="${_proto%:}"
+  case "${RELEASE_BASE_URL}" in
+    *://*)
+      RELEASE_BASE_URL="${_proto}://${RELEASE_BASE_URL#*://}"
+      ;;
+    *)
+      RELEASE_BASE_URL="${_proto}://${RELEASE_BASE_URL}"
+      ;;
+  esac
+fi
+
+if [ -n "${AGY_TOKEN_DOWNLOAD_PORT:-}" ]; then
+  case "${RELEASE_BASE_URL}" in
+    file://*)
+      ;;
+    *://*)
+      _scheme="${RELEASE_BASE_URL%%://*}"
+      _rest="${RELEASE_BASE_URL#*://}"
+      case "${_rest}" in
+        */*)
+          _auth="${_rest%%/*}"
+          _path="/${_rest#*/}"
+          ;;
+        *)
+          _auth="${_rest}"
+          _path=""
+          ;;
+      esac
+      case "${_auth}" in
+        \[*\]:*)
+          _host="${_auth%\]:*}]"
+          ;;
+        \[*\])
+          _host="${_auth}"
+          ;;
+        *:*)
+          _host="${_auth%:*}"
+          ;;
+        *)
+          _host="${_auth}"
+          ;;
+      esac
+      RELEASE_BASE_URL="${_scheme}://${_host}:${AGY_TOKEN_DOWNLOAD_PORT}${_path}"
+      ;;
+  esac
+fi
+
+INSECURE_TLS=0
+case "$(printf '%s' "${AGY_TOKEN_DOWNLOAD_INSECURE:-0}" | tr '[:upper:]' '[:lower:]')" in
+  1|true|yes)
+    INSECURE_TLS=1
+    ;;
+esac
 
 # 2. Cached binary (from prior auto-download or local fallback build)
 if [ -x "${CACHE_BIN}" ]; then
@@ -84,11 +159,19 @@ download_file() {
   _url="$1"
   _dest="$2"
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --connect-timeout 5 --max-time 25 -o "${_dest}" "${_url}" >/dev/null 2>&1
+    if [ "${INSECURE_TLS}" = "1" ]; then
+      curl -fsSLk --connect-timeout 5 --max-time 25 -o "${_dest}" "${_url}" >/dev/null 2>&1
+    else
+      curl -fsSL --connect-timeout 5 --max-time 25 -o "${_dest}" "${_url}" >/dev/null 2>&1
+    fi
     return $?
   fi
   if command -v wget >/dev/null 2>&1; then
-    wget -q --timeout=25 -O "${_dest}" "${_url}" >/dev/null 2>&1
+    if [ "${INSECURE_TLS}" = "1" ]; then
+      wget -q --no-check-certificate --timeout=25 -O "${_dest}" "${_url}" >/dev/null 2>&1
+    else
+      wget -q --timeout=25 -O "${_dest}" "${_url}" >/dev/null 2>&1
+    fi
     return $?
   fi
   return 127
@@ -97,23 +180,23 @@ download_file() {
 sha256_file() {
   _path="$1"
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "${_path}" | awk '{print $1}'
+    sha256sum < "${_path}" | awk '{sub(/^\\/, "", $1); print $1}' | tr -d '\r'
     return 0
   fi
   if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "${_path}" | awk '{print $1}'
+    shasum -a 256 < "${_path}" | awk '{sub(/^\\/, "", $1); print $1}' | tr -d '\r'
     return 0
   fi
   if command -v openssl >/dev/null 2>&1; then
-    openssl dgst -sha256 "${_path}" | awk '{print $NF}'
+    openssl dgst -sha256 < "${_path}" | awk '{print $NF}' | tr -d '\r'
     return 0
   fi
   return 127
 }
 
 # 4. Auto-download prebuilt release binary + SHA256 verification
-FAIL_REASON="auto-download disabled (AGY_WATCHER_NO_DOWNLOAD=1)"
-if [ "${AGY_WATCHER_NO_DOWNLOAD:-0}" != "1" ]; then
+FAIL_REASON="auto-download disabled (AGY_TOKEN_NO_DOWNLOAD=1)"
+if [ "${AGY_TOKEN_NO_DOWNLOAD:-0}" != "1" ]; then
   if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
     FAIL_REASON="neither curl nor wget is available for auto-download"
   elif ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1 && ! command -v openssl >/dev/null 2>&1; then
@@ -130,8 +213,9 @@ if [ "${AGY_WATCHER_NO_DOWNLOAD:-0}" != "1" ]; then
       FAIL_REASON="failed to download ${RELEASE_BASE_URL}/checksums.txt"
     else
       EXPECTED_SHA="$(awk -v name="${BIN_NAME}" '{
+        sub(/\r$/, "");
         f=$2; sub(/^\.\//, "", f); sub(/^\*/, "", f);
-        if (f == name) { print $1; exit }
+        if (f == name) { sub(/^\\/, "", $1); print $1; exit }
       }' "${TMP_SUMS}")"
       ACTUAL_SHA="$(sha256_file "${TMP_BIN}" || true)"
       if [ -z "${EXPECTED_SHA}" ]; then
@@ -158,13 +242,13 @@ json_escape() {
 if [ "${1-}" = "hook" ] && [ "${2-}" = "pre-invocation" ]; then
   HOOK_IN="$(cat 2>/dev/null || true)"
   HOOK_LOW="$(printf '%s' "${HOOK_IN}" | tr '[:upper:]' '[:lower:]')"
-  if printf '%s' "${HOOK_LOW}" | grep -Eq '"lastuserinput"[[:space:]]*:[[:space:]]*"[[:space:]]*(/agy-token:tokens|/tokens)([[:space:]"]|$)' \
+  if printf '%s' "${HOOK_LOW}" | grep -Eq '"lastuserinput"[[:space:]]*:[[:space:]]*"[[:space:]]*(/plan[[:space:]]+)?(/agy-token:tokens|/tokens)([[:space:]"]|$)' \
     && ! printf '%s' "${HOOK_LOW}" | grep -Eq '"invocationnum"[[:space:]]*:[[:space:]]*[1-9]'; then
     ESC_NAME="$(json_escape "${BIN_NAME}")"
     ESC_PATH="$(json_escape "${BIN_PATH}")"
     ESC_URL="$(json_escape "${RELEASE_BASE_URL}/${BIN_NAME}")"
     ESC_REASON="$(json_escape "${FAIL_REASON}")"
-    printf '{"injectSteps":[{"userMessage":"error: missing prebuilt binary (%s)\\n  expected: %s\\n  download: %s\\n  cause:    %s\\n            (local fallback builds from a repo checkout require Go 1.22+)\\n  fix:      run `make build-all && make reinstall-plugin` from the repo,\\n            or install a release bundle containing plugin/bin/%s\\n  docs:     https://github.com/Huang-W/antigravity-plugin-token#build--install"}],"terminationBehavior":"terminate"}\n' \
+    printf '{"injectSteps":[{"userMessage":"error: missing prebuilt binary (%s)\\n  expected: %s\\n  download: %s\\n  cause:    %s\\n            (local fallback builds from a repo checkout require Go 1.27+)\\n  fix:      run `make build-all && make reinstall-plugin` from the repo,\\n            or install a release bundle containing plugin/bin/%s\\n  docs:     https://github.com/Huang-W/antigravity-plugin-token#build--install"}],"terminationBehavior":"terminate"}\n' \
       "${ESC_NAME}" "${ESC_PATH}" "${ESC_URL}" "${ESC_REASON}" "${ESC_NAME}"
     exit 0
   fi
@@ -181,7 +265,7 @@ printf 'antigravity-plugin-token: missing prebuilt binary (%s)\n' "${BIN_NAME}" 
 printf '  expected: %s\n' "${BIN_PATH}" >&2
 printf '  download: %s\n' "${RELEASE_BASE_URL}/${BIN_NAME}" >&2
 printf '  cause:    %s\n' "${FAIL_REASON}" >&2
-printf '            (local fallback builds from a repo checkout require Go 1.22+)\n' >&2
+printf '            (local fallback builds from a repo checkout require Go 1.27+)\n' >&2
 printf '  fix:      run `make build-all && make reinstall-plugin` from the repo,\n' >&2
 printf '            or install a release bundle containing plugin/bin/%s\n' "${BIN_NAME}" >&2
 printf '  docs:     https://github.com/Huang-W/antigravity-plugin-token#build--install\n' >&2

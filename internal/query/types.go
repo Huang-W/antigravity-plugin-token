@@ -7,6 +7,36 @@ import (
 	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
 )
 
+const (
+	wideLegendWidth          = 78
+	stackedBarWidth          = 50
+	defaultTerminalWidth     = 100
+	defaultTerminalHeight    = 30
+	terminalHorizontalMargin = 4
+	minContentWidth          = 50
+	maxContentWidth          = 140
+	minGraphHeight           = 18
+	maxGraphHeight           = 28
+	maxGraphWindowDays       = 14
+)
+
+// ANSI foreground color codes shared across token graph and stacked bar renderers.
+const (
+	ansiReset  = "\033[0m"
+	ansiRed    = "\033[31m"
+	ansiGreen  = "\033[32m"
+	ansiYellow = "\033[33m"
+	ansiBlue   = "\033[34m"
+)
+
+// Segment describes a single slice of a horizontal stacked bar chart.
+type Segment struct {
+	Label string
+	Value float64
+	Glyph string
+	Color string
+}
+
 // Options configures a sliding-window token usage query.
 type Options struct {
 	// Agg specifies the token aggregation function: "sum", "avg", "max", "min", or "all" (defaults to "sum").

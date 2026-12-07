@@ -20,6 +20,7 @@ func TestAcquireLeaderHandoffAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first AcquireLeader failed: %v", err)
 	}
+	defer leader1.Release()
 
 	rawPID, err := os.ReadFile(lockPath)
 	if err != nil {
@@ -28,6 +29,9 @@ func TestAcquireLeaderHandoffAndCancel(t *testing.T) {
 	pid, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
 	if err != nil || pid != os.Getpid() {
 		t.Fatalf("lockfile PID = %q, want %d (err=%v)", string(rawPID), os.Getpid(), err)
+	}
+	if gotPID, err := ReadLockPID(lockPath); err != nil || gotPID != os.Getpid() {
+		t.Fatalf("ReadLockPID(%q) = (%d, %v), want (%d, nil)", lockPath, gotPID, err, os.Getpid())
 	}
 
 	// Standby with short timeout should cancel cleanly while leader1 holds lock.
@@ -80,7 +84,13 @@ func TestAcquireLeaderHandoffAndCancel(t *testing.T) {
 }
 
 func TestServeAndQueryStatusSocket(t *testing.T) {
-	sockPath := filepath.Join(t.TempDir(), "watcher.sock")
+	// Keep the Unix socket path short to stay well below macOS's 104-byte sun_path limit.
+	sockDir, err := os.MkdirTemp("", "agy-*")
+	if err != nil {
+		t.Fatalf("create temp socket dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "w.sock")
 
 	// Create a stale file at sockPath to verify ServeStatusSocket cleans it up.
 	if err := os.WriteFile(sockPath, []byte("stale"), 0o600); err != nil {
@@ -111,9 +121,13 @@ func TestServeAndQueryStatusSocket(t *testing.T) {
 
 	// Poll briefly until socket is ready.
 	var got *schema.WatcherStatus
-	var err error
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
+		select {
+		case serr := <-serveErrCh:
+			t.Fatalf("ServeStatusSocket exited early: %v", serr)
+		default:
+		}
 		got, err = QueryStatusSocket(context.Background(), sockPath)
 		if err == nil {
 			break

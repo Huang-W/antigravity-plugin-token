@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/Huang-W/antigravity-plugin-token/internal/config"
 	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
 )
 
@@ -156,5 +159,100 @@ func TestPreInvocationShorthandsErrorsSessionAndTZ(t *testing.T) {
 	}
 	if !strings.HasSuffix(helpOut, "\n") {
 		t.Errorf("expected query --help output to end with newline, got suffix %q", helpOut[max(0, len(helpOut)-20):])
+	}
+}
+
+func TestCustomWindowSpecs(t *testing.T) {
+	cfg, st := openTempHookStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	if _, err := st.InsertTokenEvents(ctx, []schema.TokenEvent{
+		{ConversationID: "conv-w", StepIndex: 0, CreatedAt: now.Add(-2 * time.Hour), Model: "claude-sonnet", InputTokens: 100, OutputTokens: 50, TotalTokens: 150},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		args       []string
+		wantWindow string
+	}{
+		{[]string{"6h", "table"}, "Window: 6h"},
+		{[]string{"3d", "table"}, "Window: 3d"},
+		{[]string{"2w", "table"}, "Window: 2w"},
+		{[]string{"3mo", "table"}, "Window: 3mo"},
+		{[]string{"--window", "12h", "--format", "table"}, "Window: 12h"},
+		{[]string{"--window", "2mo", "--format", "table"}, "Window: 2mo"},
+		{[]string{"today", "table"}, "Window: today"},
+		{[]string{"all", "table"}, "Window: all"},
+	} {
+		out, _, err := executeQuery(cfg, tc.args, "")
+		if err != nil {
+			t.Errorf("executeQuery(%v) unexpected error: %v", tc.args, err)
+			continue
+		}
+		if !strings.Contains(out, tc.wantWindow) {
+			t.Errorf("executeQuery(%v) missing %q in:\n%s", tc.args, tc.wantWindow, out)
+		}
+	}
+
+	for _, bad := range [][]string{
+		{"0d"},
+		{"-2h"},
+		{"5m"},
+		{"0mo"},
+		{"--window", "0w"},
+		{"--window", "3x"},
+	} {
+		if _, _, err := executeQuery(cfg, bad, ""); err == nil {
+			t.Errorf("executeQuery(%v) expected error, got nil", bad)
+		}
+	}
+}
+
+func TestWatchConfigReloadOnSIGINT(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	t.Setenv("AGY_TOKEN_RESCAN_INTERVAL", "2m")
+	t.Setenv("AGY_TOKEN_RETENTION", "30d")
+
+	sigCh := make(chan os.Signal, 1)
+	reloaded := make(chan config.Config, 1)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		watchConfigReload(ctx, sigCh, func(cfg config.Config) {
+			reloaded <- cfg
+		})
+	}()
+
+	// Mutate environment and deliver SIGINT; listener must reload without exiting.
+	t.Setenv("AGY_TOKEN_RESCAN_INTERVAL", "5m")
+	t.Setenv("AGY_TOKEN_RETENTION", "90d")
+	sigCh <- syscall.SIGINT
+
+	select {
+	case got := <-reloaded:
+		if got.RescanInterval != 5*time.Minute {
+			t.Errorf("RescanInterval = %v, want 5m", got.RescanInterval)
+		}
+		if got.Retention != 90*24*time.Hour {
+			t.Errorf("Retention = %v, want 90d", got.Retention)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for SIGINT config reload")
+	}
+
+	if ctx.Err() != nil {
+		t.Fatalf("context cancelled unexpectedly on SIGINT: %v", ctx.Err())
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("watchConfigReload did not exit after context cancellation")
 	}
 }

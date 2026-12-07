@@ -1,6 +1,16 @@
 package main
 
-import "github.com/Huang-W/antigravity-plugin-token/internal/schema"
+import (
+	"github.com/Huang-W/antigravity-plugin-token/internal/query"
+	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
+)
+
+type parsedQuery struct {
+	opts   query.Options
+	format string
+	dbPath string
+	help   bool
+}
 
 // statusReport represents the JSON payload printed by the status subcommand.
 type statusReport struct {

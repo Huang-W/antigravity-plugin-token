@@ -430,3 +430,65 @@ func TestTailerForkDeduplication(t *testing.T) {
 		t.Fatalf("totalTokens = %d, want %d", totalTokens, wantTotalTokens)
 	}
 }
+
+func TestTailerReload(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "watcher.db")
+	brain1 := filepath.Join(tmp, "brain1")
+	brain2 := filepath.Join(tmp, "brain2")
+	if err := os.MkdirAll(brain1, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(brain2, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := store.Open(dbPath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	tailer := NewTailer(brain1, st, nil)
+	runErrCh := make(chan error, 1)
+	go func() {
+		runErrCh <- tailer.Run(ctx, 1*time.Hour)
+	}()
+
+	// Write a transcript in brain2 and reload the tailer to point at brain2 with a short rescan interval.
+	transcript2 := filepath.Join(brain2, "conv-reloaded", ".system_generated", "logs", "transcript.jsonl")
+	if err := os.MkdirAll(filepath.Dir(transcript2), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := mustMarshalTranscriptLine(t, schema.TranscriptLine{
+		StepIndex:   0,
+		Source:      "MODEL",
+		Type:        "PLANNER_RESPONSE",
+		Status:      "DONE",
+		CreatedAt:   time.Now().UTC().Format(time.RFC3339Nano),
+		Model:       "claude-sonnet",
+		InputTokens: 42,
+	}) + "\n"
+	if err := os.WriteFile(transcript2, []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tailer.Reload(brain2, 24*time.Hour, 50*time.Millisecond)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		events, err := st.QueryTokenEvents(context.Background(), time.Time{}, time.Time{}, "")
+		if err == nil && len(events) == 1 && events[0].ConversationID == "conv-reloaded" {
+			cancel()
+			if err := <-runErrCh; err != nil {
+				t.Fatalf("Tailer.Run error: %v", err)
+			}
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for Tailer.Reload to pick up transcript in new brainDir")
+}

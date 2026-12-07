@@ -1,0 +1,181 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check formatting and shell syntax
+        run: |
+          UNFORMATTED="$(gofmt -l .)"
+          if [ -n "${UNFORMATTED}" ]; then
+            echo "Unformatted Go files:"
+            echo "${UNFORMATTED}"
+            exit 1
+          fi
+          sh -n plugin/bin/antigravity-plugin-token
+          bash -n scripts/ci-smoke-test.sh
+
+      - name: Cross-OS/arch go vet
+        run: |
+          for target in \
+            linux/amd64 \
+            linux/arm64 \
+            darwin/amd64 \
+            darwin/arm64 \
+            windows/amd64 \
+            windows/arm64; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            echo "Running go vet for ${os}/${arch}..."
+            CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go vet ./...
+          done
+
+      - name: Build all binaries
+        run: make build-all
+
+      - name: Upload built binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: built-binaries
+          path: plugin/bin/antigravity-plugin-token-*
+          retention-days: 1
+
+  test:
+    name: test (${{ matrix.os }}/${{ matrix.arch }})
+    needs: [build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            arch: amd64
+            runner: ubuntu-latest
+            ext: ""
+            race: true
+          - os: linux
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            ext: ""
+            race: true
+          - os: darwin
+            arch: amd64
+            runner: macos-15-intel
+            ext: ""
+            race: true
+          - os: darwin
+            arch: arm64
+            runner: macos-15
+            ext: ""
+            race: true
+          - os: windows
+            arch: amd64
+            runner: windows-latest
+            ext: ".exe"
+            race: true
+          - os: windows
+            arch: arm64
+            runner: windows-11-arm
+            ext: ".exe"
+            race: false
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify host GOOS/GOARCH
+        run: |
+          HOST_OS="$(go env GOOS)"
+          HOST_ARCH="$(go env GOARCH)"
+          echo "Host Go platform: ${HOST_OS}/${HOST_ARCH}"
+          if [ "${HOST_OS}" != "${{ matrix.os }}" ] || [ "${HOST_ARCH}" != "${{ matrix.arch }}" ]; then
+            echo "Expected ${{ matrix.os }}/${{ matrix.arch }}, got ${HOST_OS}/${HOST_ARCH}" >&2
+            exit 1
+          fi
+
+      - name: Download built binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: built-binaries
+          path: plugin/bin
+
+      - name: Restore executable permissions
+        run: |
+          chmod +x plugin/bin/antigravity-plugin-token \
+            "plugin/bin/antigravity-plugin-token-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}"
+
+      - name: Run unit tests
+        run: |
+          if [ "${{ matrix.race }}" = "true" ]; then
+            go test -count=1 -race -v ./...
+          else
+            go test -count=1 -v ./...
+          fi
+
+      - name: Run end-to-end plugin smoke tests
+        env:
+          TARGET_OS: ${{ matrix.os }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: bash scripts/ci-smoke-test.sh
+
+  package:
+    runs-on: ubuntu-latest
+    needs: [test]
+    steps:
+      - name: Download built binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: built-binaries
+          path: dist
+
+      - name: Generate and verify checksums
+        run: |
+          for f in \
+            antigravity-plugin-token-linux-amd64 \
+            antigravity-plugin-token-linux-arm64 \
+            antigravity-plugin-token-darwin-amd64 \
+            antigravity-plugin-token-darwin-arm64 \
+            antigravity-plugin-token-windows-amd64.exe \
+            antigravity-plugin-token-windows-arm64.exe; do
+            test -s "dist/${f}"
+          done
+          cd dist
+          sha256sum antigravity-plugin-token-* > checksums.txt
+          sha256sum -c checksums.txt
+
+      - name: Upload release assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: dist/
+          retention-days: 7

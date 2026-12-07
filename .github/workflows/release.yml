@@ -1,0 +1,394 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Target semver version without leading v (e.g. 0.2.0 or 0.2.0-rc.1)"
+        required: true
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare-release-pr:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Generate GitHub App token
+        id: app_token
+        if: ${{ vars.UPDATE_BOT_APP_ID != '' }}
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.UPDATE_BOT_APP_ID }}
+          private-key: ${{ secrets.UPDATE_BOT_PRIVATE_KEY }}
+
+      - name: Validate requested version
+        id: validate_version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          VERSION="${INPUT_VERSION#v}"
+          if ! printf '%s' "${VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "Invalid semver version '${INPUT_VERSION}'. Expected X.Y.Z or X.Y.Z-prerelease (e.g. 0.2.0 or 0.2.0-rc.1)." >&2
+            exit 1
+          fi
+          TAG="v${VERSION}"
+          BRANCH="chore/release-${TAG}"
+          {
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "branch=${BRANCH}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app_token.outputs.token || github.token }}
+          ref: main
+          fetch-depth: 0
+
+      - name: Guard against duplicate tag or open release PR
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token || github.token }}
+          TAG: ${{ steps.validate_version.outputs.tag }}
+          BRANCH: ${{ steps.validate_version.outputs.branch }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Tag ${TAG} already exists." >&2
+            exit 1
+          fi
+          OPEN_PR="$(gh pr list --repo "${{ github.repository }}" --state open --head "${BRANCH}" --json number --jq '.[0].number // empty')"
+          if [ -n "${OPEN_PR}" ]; then
+            echo "An open release PR (#${OPEN_PR}) already exists for branch ${BRANCH}." >&2
+            exit 1
+          fi
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Update version references in source
+        env:
+          VERSION: ${{ steps.validate_version.outputs.version }}
+        run: |
+          jq --arg v "${VERSION}" '.version = $v' plugin/plugin.json > plugin/plugin.json.tmp
+          mv plugin/plugin.json.tmp plugin/plugin.json
+
+          sed -i -E "s/^var version = \"[^\"]*\"/var version = \"${VERSION}\"/" cmd/antigravity-plugin-token/main.go
+          sed -i -E "s/# Resolve plugin version from plugin\.json \(fallback [^)]+\)/# Resolve plugin version from plugin.json (fallback ${VERSION})/" plugin/bin/antigravity-plugin-token
+          sed -i -E "s/^VERSION=\"[^\"]*\"/VERSION=\"${VERSION}\"/" plugin/bin/antigravity-plugin-token
+
+          PLUGIN_JSON_VER="$(jq -r '.version' plugin/plugin.json)"
+          MAIN_GO_VER="$(sed -n 's/^var version = "\([^"]*\)"/\1/p' cmd/antigravity-plugin-token/main.go)"
+          LAUNCHER_VER="$(sed -n 's/^VERSION="\([^"]*\)"/\1/p' plugin/bin/antigravity-plugin-token)"
+
+          if [ "${PLUGIN_JSON_VER}" != "${VERSION}" ] || [ "${MAIN_GO_VER}" != "${VERSION}" ] || [ "${LAUNCHER_VER}" != "${VERSION}" ]; then
+            echo "Version update verification failed:" >&2
+            echo "  expected:                      ${VERSION}" >&2
+            echo "  plugin/plugin.json:            ${PLUGIN_JSON_VER}" >&2
+            echo "  cmd/antigravity-plugin-token:  ${MAIN_GO_VER}" >&2
+            echo "  plugin/bin launcher fallback:  ${LAUNCHER_VER}" >&2
+            exit 1
+          fi
+
+      - name: Verify formatting, shell syntax, and tests
+        run: |
+          UNFORMATTED="$(gofmt -l .)"
+          if [ -n "${UNFORMATTED}" ]; then
+            echo "Unformatted Go files:" >&2
+            echo "${UNFORMATTED}" >&2
+            exit 1
+          fi
+          sh -n plugin/bin/antigravity-plugin-token
+          bash -n scripts/ci-smoke-test.sh
+          go vet ./...
+          go test -count=1 -race ./...
+
+      - name: Push branch and open Release PR
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token || github.token }}
+          VERSION: ${{ steps.validate_version.outputs.version }}
+          TAG: ${{ steps.validate_version.outputs.tag }}
+          BRANCH: ${{ steps.validate_version.outputs.branch }}
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "All version references already match ${VERSION}; no PR needed."
+            exit 0
+          fi
+
+          git config user.name "agy-token-releaser[bot]"
+          git config user.email "agy-token-releaser[bot]@users.noreply.github.com"
+          git checkout -B "${BRANCH}"
+          git add plugin/plugin.json cmd/antigravity-plugin-token/main.go plugin/bin/antigravity-plugin-token
+          git commit -m "chore(release): prepare ${TAG}"
+          git push --force-with-lease origin "${BRANCH}"
+
+          PR_BODY="$(cat <<EOF
+          Prepares release **${TAG}**.
+
+          ### Updated Files
+          - \`plugin/plugin.json\` -> \`${VERSION}\`
+          - \`cmd/antigravity-plugin-token/main.go\` -> \`${VERSION}\`
+          - \`plugin/bin/antigravity-plugin-token\` fallback -> \`${VERSION}\`
+
+          ### After Merging
+          Tag the merged \`main\` commit and push the tag to trigger the automated release & verification pipeline:
+          \`\`\`sh
+          git checkout main && git pull --ff-only
+          git tag -a ${TAG} -m "Release ${TAG}"
+          git push origin ${TAG}
+          \`\`\`
+          EOF
+          )"
+
+          gh pr create \
+            --repo "${{ github.repository }}" \
+            --base main \
+            --head "${BRANCH}" \
+            --title "chore(release): prepare ${TAG}" \
+            --body "${PR_BODY}"
+
+  verify-and-build:
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract and validate tag metadata
+        id: meta
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          if ! printf '%s' "${VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "Tag '${TAG}' does not match semver vX.Y.Z or vX.Y.Z-prerelease." >&2
+            exit 1
+          fi
+          IS_PRERELEASE="false"
+          case "${VERSION}" in
+            *-*) IS_PRERELEASE="true" ;;
+          esac
+          {
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "is_prerelease=${IS_PRERELEASE}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Verify source version alignment
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          PLUGIN_JSON_VER="$(jq -r '.version' plugin/plugin.json)"
+          MAIN_GO_VER="$(sed -n 's/^var version = "\([^"]*\)"/\1/p' cmd/antigravity-plugin-token/main.go)"
+          LAUNCHER_VER="$(sed -n 's/^VERSION="\([^"]*\)"/\1/p' plugin/bin/antigravity-plugin-token)"
+
+          if [ "${PLUGIN_JSON_VER}" != "${VERSION}" ] || [ "${MAIN_GO_VER}" != "${VERSION}" ] || [ "${LAUNCHER_VER}" != "${VERSION}" ]; then
+            echo "Source version mismatch for tag v${VERSION}:" >&2
+            echo "  plugin/plugin.json:            ${PLUGIN_JSON_VER}" >&2
+            echo "  cmd/antigravity-plugin-token:  ${MAIN_GO_VER}" >&2
+            echo "  plugin/bin launcher fallback:  ${LAUNCHER_VER}" >&2
+            echo "Run the Release workflow (workflow_dispatch) or update these files on main before tagging." >&2
+            exit 1
+          fi
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check formatting, shell syntax, vet, and unit tests
+        run: |
+          UNFORMATTED="$(gofmt -l .)"
+          if [ -n "${UNFORMATTED}" ]; then
+            echo "Unformatted Go files:" >&2
+            echo "${UNFORMATTED}" >&2
+            exit 1
+          fi
+          sh -n plugin/bin/antigravity-plugin-token
+          bash -n scripts/ci-smoke-test.sh
+
+          for target in \
+            linux/amd64 \
+            linux/arm64 \
+            darwin/amd64 \
+            darwin/arm64 \
+            windows/amd64 \
+            windows/arm64; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            echo "Running go vet for ${os}/${arch}..."
+            CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go vet ./...
+          done
+
+          go test -count=1 -race ./...
+
+      - name: Build release assets
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          make release-assets LDFLAGS="-s -w -X main.version=${VERSION}"
+          for f in \
+            antigravity-plugin-token-linux-amd64 \
+            antigravity-plugin-token-linux-arm64 \
+            antigravity-plugin-token-darwin-amd64 \
+            antigravity-plugin-token-darwin-arm64 \
+            antigravity-plugin-token-windows-amd64.exe \
+            antigravity-plugin-token-windows-arm64.exe; do
+            test -s "dist/${f}"
+          done
+          (cd dist && sha256sum -c checksums.txt)
+
+          OUT="$(./dist/antigravity-plugin-token-linux-amd64 version)"
+          EXPECTED="antigravity-plugin-token ${VERSION} (linux/amd64)"
+          if [ "${OUT}" != "${EXPECTED}" ]; then
+            echo "Unexpected binary version output: '${OUT}' (expected '${EXPECTED}')" >&2
+            exit 1
+          fi
+
+      - name: Upload release assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: dist/
+          retention-days: 7
+
+  publish-prerelease:
+    needs: [verify-and-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: dist
+
+      - name: Create or update GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify-and-build.outputs.tag }}
+        run: |
+          if gh release view "${TAG}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/* --clobber --repo "${{ github.repository }}"
+            gh release edit "${TAG}" --prerelease --repo "${{ github.repository }}"
+          else
+            gh release create "${TAG}" dist/* \
+              --repo "${{ github.repository }}" \
+              --title "${TAG}" \
+              --generate-notes \
+              --prerelease
+          fi
+
+  verify-agy-load:
+    needs: [verify-and-build, publish-prerelease]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install agy CLI
+        run: |
+          curl -fsSL https://antigravity.google/cli/install.sh | bash
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+          echo "${HOME}/.antigravity/bin" >> "${GITHUB_PATH}"
+
+      - name: Verify agy CLI installation
+        run: |
+          command -v agy
+          agy --version
+
+      - name: Validate plugin via tagged GitHub URL
+        env:
+          TAG: ${{ needs.verify-and-build.outputs.tag }}
+        run: |
+          agy plugin validate --strict "https://github.com/${{ github.repository }}/tree/${TAG}/plugin"
+
+      - name: Install from tagged GitHub archive and verify live release auto-download
+        env:
+          TAG: ${{ needs.verify-and-build.outputs.tag }}
+          VERSION: ${{ needs.verify-and-build.outputs.version }}
+        run: |
+          WORK_DIR="$(mktemp -d)"
+          trap '[ -d "${WORK_DIR}" ] && find "${WORK_DIR}" -type f -print0 | xargs -0 rm -f; find "${WORK_DIR}" -type d -empty -print0 | xargs -0 rmdir 2>/dev/null || true' EXIT
+
+          curl -fsSL "https://github.com/${{ github.repository }}/archive/refs/tags/${TAG}.tar.gz" \
+            | tar -xz -C "${WORK_DIR}"
+
+          EXTRACTED_PLUGIN_DIR="${WORK_DIR}/antigravity-plugin-token-${VERSION}/plugin"
+          if [ ! -d "${EXTRACTED_PLUGIN_DIR}" ]; then
+            EXTRACTED_PLUGIN_DIR="$(find "${WORK_DIR}" -maxdepth 2 -type d -name plugin | head -n 1)"
+          fi
+          test -d "${EXTRACTED_PLUGIN_DIR}"
+
+          if find "${EXTRACTED_PLUGIN_DIR}/bin" -maxdepth 1 -type f -name 'antigravity-plugin-token-*' | grep -q .; then
+            echo "Unexpected prebuilt binary found in tagged source archive." >&2
+            exit 1
+          fi
+
+          agy plugin install "${EXTRACTED_PLUGIN_DIR}"
+          agy plugin list --json | grep -q '"agy-token"'
+
+          INSTALLED_LAUNCHER="${HOME}/.gemini/config/plugins/agy-token/bin/antigravity-plugin-token"
+          test -x "${INSTALLED_LAUNCHER}"
+
+          PLUGIN_DATA_DIR="${WORK_DIR}/plugin-data"
+          mkdir -p "${PLUGIN_DATA_DIR}"
+          export PLUGIN_DATA="${PLUGIN_DATA_DIR}"
+          unset AGY_TOKEN_NO_DOWNLOAD
+
+          OUT="$("${INSTALLED_LAUNCHER}" version)"
+          EXPECTED="antigravity-plugin-token ${VERSION} (linux/amd64)"
+          echo "Installed launcher version output: ${OUT}"
+          if [ "${OUT}" != "${EXPECTED}" ]; then
+            echo "Expected '${EXPECTED}', got '${OUT}'" >&2
+            exit 1
+          fi
+
+          CACHED_BIN="${PLUGIN_DATA_DIR}/bin/antigravity-plugin-token-linux-amd64-v${VERSION}"
+          test -x "${CACHED_BIN}"
+
+          ACTUAL_SHA="$(sha256sum "${CACHED_BIN}" | awk '{print $1}')"
+          curl -fsSL "https://github.com/${{ github.repository }}/releases/download/${TAG}/checksums.txt" \
+            -o "${WORK_DIR}/checksums.txt"
+          EXPECTED_SHA="$(awk '$2 == "antigravity-plugin-token-linux-amd64" { print $1 }' "${WORK_DIR}/checksums.txt")"
+
+          if [ -z "${EXPECTED_SHA}" ] || [ "${ACTUAL_SHA}" != "${EXPECTED_SHA}" ]; then
+            echo "Downloaded binary checksum mismatch: actual=${ACTUAL_SHA}, expected=${EXPECTED_SHA}" >&2
+            exit 1
+          fi
+
+          "${INSTALLED_LAUNCHER}" status --json | grep -q '"running"'
+
+  promote-release:
+    needs: [verify-and-build, publish-prerelease, verify-agy-load]
+    if: ${{ needs.verify-and-build.outputs.is_prerelease != 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Promote prerelease to latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify-and-build.outputs.tag }}
+        run: |
+          gh release edit "${TAG}" \
+            --repo "${{ github.repository }}" \
+            --prerelease=false \
+            --latest

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"sync/atomic"
 	"syscall"
 )
 
@@ -20,41 +19,6 @@ func tryLockFile(ctx context.Context, f *os.File) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("non-blocking flock: %w", err)
-}
-
-func lockFileBlocking(ctx context.Context, f *os.File) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	fd := int(f.Fd())
-	var closed atomic.Bool
-	errCh := make(chan error, 1)
-	go func() {
-		for {
-			if closed.Load() || ctx.Err() != nil {
-				errCh <- ctx.Err()
-				return
-			}
-			ferr := syscall.Flock(fd, syscall.LOCK_EX)
-			if errors.Is(ferr, syscall.EINTR) {
-				continue
-			}
-			errCh <- ferr
-			return
-		}
-	}()
-
-	select {
-	case ferr := <-errCh:
-		if ferr != nil {
-			return fmt.Errorf("blocking flock: %w", ferr)
-		}
-		return nil
-	case <-ctx.Done():
-		closed.Store(true)
-		_ = f.Close()
-		return ctx.Err()
-	}
 }
 
 func unlockFile(f *os.File) error {

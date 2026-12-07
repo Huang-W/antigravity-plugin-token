@@ -1,6 +1,6 @@
 module github.com/Huang-W/antigravity-plugin-token
 
-go 1.22
+go 1.27.4
 
 require (
 	github.com/fsnotify/fsnotify v1.7.0
