@@ -59,15 +59,26 @@ func TestTokenModelGraphAndStackedBar(t *testing.T) {
 		}
 	}
 
-	// NoColor output omits ANSI escapes and uses distinct glyph fallbacks.
+	// NoColor output switches both bar charts and legends to the 256-color grayscale palette.
 	res.NoColor = true
-	plain := query.FormatChart(res)
-	if strings.Contains(plain, "\033[") {
-		t.Errorf("NoColor chart must not contain ANSI escape sequences:\n%s", plain)
+	gray := query.FormatChart(res)
+	for _, want := range []string{
+		"\033[38;5;240m", // Dark gray (Cache Read)
+		"\033[38;5;247m", // Mid gray (Input)
+		"\033[38;5;253m", // Light gray (Output)
+		"\033[38;5;240m█\033[0m Cache Read",
+		"\033[38;5;247m█\033[0m Input",
+		"\033[38;5;253m█\033[0m Output",
+		"Tokens by Type (sum)",
+		"Token Breakdown by Type",
+	} {
+		if !strings.Contains(gray, want) {
+			t.Errorf("grayscale chart missing %q:\n%s", want, gray)
+		}
 	}
-	for _, want := range []string{"█", "▓", "▒", "Tokens by Type (sum)"} {
-		if !strings.Contains(plain, want) {
-			t.Errorf("plain chart missing %q:\n%s", want, plain)
+	for _, forbidden := range []string{"\033[38;5;33m", "\033[38;5;36m", "\033[38;5;214m"} {
+		if strings.Contains(gray, forbidden) {
+			t.Errorf("grayscale chart must not contain color escape %q:\n%s", forbidden, gray)
 		}
 	}
 }

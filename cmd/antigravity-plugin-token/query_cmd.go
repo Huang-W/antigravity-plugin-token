@@ -67,7 +67,8 @@ func parseQueryArgs(args []string, sessionConvID string) (parsedQuery, error) {
 	tzFlag := fs.String("tz", "local", "timezone for timestamps and daily buckets: local, utc, or IANA name")
 	sessionFlag := fs.Bool("session", false, "filter to the current conversation (slash command)")
 	convFlag := fs.String("conversation", "", "filter by conversation ID or prefix")
-	noColorFlag := fs.Bool("no-color", os.Getenv("NO_COLOR") != "", "disable ANSI colors in chart output")
+	_, hasNoColor := os.LookupEnv("NO_COLOR")
+	noColorFlag := fs.Bool("no-color", hasNoColor, "use grayscale ANSI palette in chart output")
 	widthFlag := fs.Int("width", 0, "override output width in columns (0 = auto-detect terminal width)")
 
 	if err := fs.Parse(flagArgs); err != nil {
@@ -324,7 +325,7 @@ Flags:
   --session                  Filter to the current conversation
   --conversation <id>        Filter by conversation ID or prefix
   --tz <tz>                  Timezone: local, utc, or IANA name (default "local")
-  --no-color                 Disable ANSI colors in chart output
+  --no-color                 Use grayscale palette in chart output (auto-enabled when NO_COLOR is set)
   --width <cols>             Override output width in columns (0 = auto-detect)
   --format <fmt>             Output format: chart, table, json, csv (default "chart")
 

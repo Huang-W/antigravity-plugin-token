@@ -23,10 +23,13 @@ const (
 
 // ANSI 256-color foreground codes shared across token graph and stacked bar renderers.
 const (
-	ansiReset  = "\033[0m"
-	ansiGreen  = "\033[38;5;36m"
-	ansiYellow = "\033[38;5;214m"
-	ansiBlue   = "\033[38;5;33m"
+	ansiReset     = "\033[0m"
+	ansiGreen     = "\033[38;5;36m"
+	ansiYellow    = "\033[38;5;214m"
+	ansiBlue      = "\033[38;5;33m"
+	ansiGrayDark  = "\033[38;5;240m"
+	ansiGrayMid   = "\033[38;5;247m"
+	ansiGrayLight = "\033[38;5;253m"
 )
 
 // Segment describes a single slice of a horizontal stacked bar chart.
@@ -62,7 +65,7 @@ type Options struct {
 	ConversationID string
 	// WindowLabel optionally overrides the Window label shown in the result (for example "today").
 	WindowLabel string
-	// NoColor disables ANSI color escape sequences in chart output when true.
+	// NoColor switches chart output to the 256-color grayscale ANSI palette when true.
 	NoColor bool
 	// Width optionally overrides the target output width in columns (0 = auto-detect terminal width).
 	Width int
@@ -153,7 +156,7 @@ type Result struct {
 	TokenSplit TokenSplit `json:"token_split"`
 	// Notice is an optional human-readable warning appended to rendered output.
 	Notice string `json:"notice,omitempty"`
-	// NoColor disables ANSI color escape sequences in rendered chart output.
+	// NoColor switches rendered chart output to the 256-color grayscale ANSI palette.
 	NoColor bool `json:"-"`
 	// Width optionally overrides the target output width in columns (0 = auto-detect).
 	Width int `json:"-"`

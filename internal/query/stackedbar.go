@@ -103,15 +103,14 @@ func renderTokenTypeStackedBarAndTable(res *Result, useColor bool, contentWidth 
 		contentWidth = stackedBarWidth
 	}
 
-	segments := []Segment{
-		{Label: "Cache Read", Value: float64(sp.CacheReadTokens), Glyph: "█", Color: ansiGreen},
-		{Label: "Input", Value: float64(sp.InputTokens), Glyph: "▓", Color: ansiBlue},
-		{Label: "Output", Value: float64(sp.OutputTokens), Glyph: "▒", Color: ansiYellow},
+	cacheColor, inputColor, outputColor := ansiGreen, ansiBlue, ansiYellow
+	if !useColor {
+		cacheColor, inputColor, outputColor = ansiGrayDark, ansiGrayMid, ansiGrayLight
 	}
-	if useColor {
-		for i := range segments {
-			segments[i].Glyph = "█"
-		}
+	segments := []Segment{
+		{Label: "Cache Read", Value: float64(sp.CacheReadTokens), Glyph: "█", Color: cacheColor},
+		{Label: "Input", Value: float64(sp.InputTokens), Glyph: "█", Color: inputColor},
+		{Label: "Output", Value: float64(sp.OutputTokens), Glyph: "█", Color: outputColor},
 	}
 
 	hit := 0.0
@@ -125,7 +124,7 @@ func renderTokenTypeStackedBarAndTable(res *Result, useColor bool, contentWidth 
 		formatInt64(int64(sp.Steps)),
 		hit,
 	)
-	b.WriteString(RenderStackedBar(segments, contentWidth, useColor))
+	b.WriteString(RenderStackedBar(segments, contentWidth, true))
 
 	return b.String()
 }

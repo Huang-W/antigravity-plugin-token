@@ -21,6 +21,19 @@ var tokenBarLayers = [3]barLayerStyle{
 	{color: ansiYellow, glyph: '▒'}, // Output
 }
 
+var tokenBarGrayLayers = [3]barLayerStyle{
+	{color: ansiGrayDark, glyph: '█'},  // Cache Read
+	{color: ansiGrayMid, glyph: '█'},   // Input
+	{color: ansiGrayLight, glyph: '█'}, // Output
+}
+
+func tokenBarPalette(useColor bool) [3]barLayerStyle {
+	if useColor {
+		return tokenBarLayers
+	}
+	return tokenBarGrayLayers
+}
+
 type tokenBarCol struct {
 	start    time.Time
 	cache    float64
@@ -238,52 +251,32 @@ func outputCapRow(e1, e2, e3, height int) (capRow, capFill int) {
 }
 
 func renderBarCell(e1, e2, e3, lo, hi, barWidth int, useColor bool, forceOutputFill int) string {
+	palette := tokenBarPalette(useColor)
 	if forceOutputFill > 0 {
-		st := tokenBarLayers[2]
+		st := palette[2]
 		if forceOutputFill > 8 {
 			forceOutputFill = 8
 		}
-		if useColor {
-			return st.color + strings.Repeat(string(lowerBlocks[forceOutputFill]), barWidth) + ansiReset
-		}
-		return strings.Repeat(string(st.glyph), barWidth)
+		return st.color + strings.Repeat(string(lowerBlocks[forceOutputFill]), barWidth) + ansiReset
 	}
 
 	bestIdx := dominantLayerInCell(e1, e2, e3, lo, hi)
 	if bestIdx < 0 {
 		return strings.Repeat(" ", barWidth)
 	}
-	st := tokenBarLayers[bestIdx]
-
-	if useColor {
-		if e3 >= hi {
-			return st.color + strings.Repeat("█", barWidth) + ansiReset
-		}
-		fill := e3 - lo
-		if fill < 1 {
-			fill = 1
-		}
-		if fill > 8 {
-			fill = 8
-		}
-		return st.color + strings.Repeat(string(lowerBlocks[fill]), barWidth) + ansiReset
-	}
+	st := palette[bestIdx]
 
 	if e3 >= hi {
-		return strings.Repeat(string(st.glyph), barWidth)
+		return st.color + strings.Repeat("█", barWidth) + ansiReset
 	}
-
-	if bestIdx == 0 {
-		fill := e3 - lo
-		if fill < 1 {
-			fill = 1
-		}
-		if fill > 8 {
-			fill = 8
-		}
-		return strings.Repeat(string(lowerBlocks[fill]), barWidth)
+	fill := e3 - lo
+	if fill < 1 {
+		fill = 1
 	}
-	return strings.Repeat(string(st.glyph), barWidth)
+	if fill > 8 {
+		fill = 8
+	}
+	return st.color + strings.Repeat(string(lowerBlocks[fill]), barWidth) + ansiReset
 }
 
 func selectBarTicks(n, axisWidth int) []int {
@@ -540,29 +533,26 @@ func renderBarChartLegend(metric string, prefixWidth int, useColor bool) string 
 		label string
 		style barLayerStyle
 	}
+	palette := tokenBarPalette(useColor)
 	var items []legendLayer
 	switch metric {
 	case "cache_read":
-		items = []legendLayer{{label: "Cache Read", style: tokenBarLayers[0]}}
+		items = []legendLayer{{label: "Cache Read", style: palette[0]}}
 	case "input":
-		items = []legendLayer{{label: "Input", style: tokenBarLayers[1]}}
+		items = []legendLayer{{label: "Input", style: palette[1]}}
 	case "output":
-		items = []legendLayer{{label: "Output", style: tokenBarLayers[2]}}
+		items = []legendLayer{{label: "Output", style: palette[2]}}
 	default:
 		items = []legendLayer{
-			{label: "Cache Read", style: tokenBarLayers[0]},
-			{label: "Input", style: tokenBarLayers[1]},
-			{label: "Output", style: tokenBarLayers[2]},
+			{label: "Cache Read", style: palette[0]},
+			{label: "Input", style: palette[1]},
+			{label: "Output", style: palette[2]},
 		}
 	}
 
 	parts := make([]string, len(items))
 	for i, item := range items {
-		if useColor {
-			parts[i] = item.style.color + "█" + ansiReset + " " + item.label
-		} else {
-			parts[i] = string(item.style.glyph) + " " + item.label
-		}
+		parts[i] = item.style.color + "█" + ansiReset + " " + item.label
 	}
 	return strings.Repeat(" ", prefixWidth) + strings.Join(parts, "  ")
 }

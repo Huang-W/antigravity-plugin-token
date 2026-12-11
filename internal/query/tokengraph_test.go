@@ -1,10 +1,17 @@
 package query
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 )
+
+var ansiRegexp = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+
+func stripANSI(s string) string {
+	return ansiRegexp.ReplaceAllString(s, "")
+}
 
 func ptrF(v float64) *float64 { return &v }
 
@@ -53,8 +60,10 @@ func TestTokenTypeBarChartEdgeCases(t *testing.T) {
 		if !strings.Contains(out, "1.0K ┤") || !strings.Contains(out, "2026-12-01") {
 			t.Errorf("unexpected single-bucket chart:\n%s", out)
 		}
-		if !strings.Contains(out, "█") || !strings.Contains(out, "▓") || !strings.Contains(out, "▒") {
-			t.Errorf("expected all 3 layer glyphs in plain single-bucket bar:\n%s", out)
+		for _, esc := range []string{ansiGrayDark, ansiGrayMid, ansiGrayLight, ansiReset, "█"} {
+			if !strings.Contains(out, esc) {
+				t.Errorf("expected grayscale ANSI %q in single-bucket bar:\n%s", esc, out)
+			}
 		}
 	})
 
@@ -171,12 +180,28 @@ func TestStackedBarChartColorsAndYAxis(t *testing.T) {
 	}
 
 	res.NoColor = true
-	plain := FormatChart(res)
-	if strings.Contains(plain, "\033[") {
-		t.Errorf("NoColor chart must not contain ANSI escape sequences:\n%s", plain)
+	gray := FormatChart(res)
+	for _, esc := range []string{ansiGrayDark, ansiGrayMid, ansiGrayLight, ansiReset} {
+		if !strings.Contains(gray, esc) {
+			t.Errorf("expected grayscale ANSI escape %q in NoColor chart:\n%s", esc, gray)
+		}
 	}
-	if !strings.Contains(plain, "█ Cache Read  ▓ Input  ▒ Output") {
-		t.Errorf("expected plain bar chart legend:\n%s", plain)
+	for _, colorEsc := range []string{ansiGreen, ansiBlue, ansiYellow} {
+		if strings.Contains(gray, colorEsc) {
+			t.Errorf("NoColor chart must not contain color ANSI escape %q:\n%s", colorEsc, gray)
+		}
+	}
+	if strings.Contains(gray, ";4") {
+		t.Errorf("NoColor chart must not contain background ANSI codes:\n%s", gray)
+	}
+	for _, want := range []string{
+		ansiGrayDark + "█" + ansiReset + " Cache Read",
+		ansiGrayMid + "█" + ansiReset + " Input",
+		ansiGrayLight + "█" + ansiReset + " Output",
+	} {
+		if !strings.Contains(gray, want) {
+			t.Errorf("expected grayscale bar chart legend %q:\n%s", want, gray)
+		}
 	}
 }
 
@@ -257,10 +282,11 @@ func TestChartScalesAndAlignsToWidth(t *testing.T) {
 	}
 
 	isHorizontalBar := func(s string) bool {
-		return strings.Contains(s, "███") && !strings.Contains(s, "│") && !strings.Contains(s, "┤")
+		stripped := stripANSI(s)
+		return strings.Contains(stripped, "███") && !strings.Contains(stripped, "│") && !strings.Contains(stripped, "┤")
 	}
-	bar84 := findLine(out84, isHorizontalBar)
-	bar120 := findLine(out120, isHorizontalBar)
+	bar84 := stripANSI(findLine(out84, isHorizontalBar))
+	bar120 := stripANSI(findLine(out120, isHorizontalBar))
 	if runeLen(bar84) != 84 {
 		t.Errorf("width=84 stacked bar rune width = %d, want 84", runeLen(bar84))
 	}
@@ -299,14 +325,14 @@ func TestChartScalesAndAlignsToWidth(t *testing.T) {
 	// COLUMNS env var controls auto-detected width when Width == 0, capped at maxAutoContentWidth.
 	t.Setenv("COLUMNS", "110")
 	outEnv := FormatChart(makeRes(0))
-	barEnv := findLine(outEnv, isHorizontalBar)
+	barEnv := stripANSI(findLine(outEnv, isHorizontalBar))
 	if runeLen(barEnv) != maxAutoContentWidth {
 		t.Errorf("COLUMNS=110 stacked bar rune width = %d, want %d", runeLen(barEnv), maxAutoContentWidth)
 	}
 
 	t.Setenv("COLUMNS", "80")
 	outEnv80 := FormatChart(makeRes(0))
-	barEnv80 := findLine(outEnv80, isHorizontalBar)
+	barEnv80 := stripANSI(findLine(outEnv80, isHorizontalBar))
 	if want := 80 - terminalHorizontalMargin; runeLen(barEnv80) != want {
 		t.Errorf("COLUMNS=80 stacked bar rune width = %d, want %d", runeLen(barEnv80), want)
 	}
