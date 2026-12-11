@@ -143,9 +143,12 @@ func TestPreInvocationShorthandsErrorsSessionAndTZ(t *testing.T) {
 	foundWideBar := false
 	for _, line := range strings.Split(wideOut, "\n") {
 		stripped := ansiRe.ReplaceAllString(line, "")
-		if strings.Contains(stripped, "███") && !strings.Contains(stripped, "│") && !strings.Contains(stripped, "┤") && len([]rune(stripped)) == 120 {
-			foundWideBar = true
-			break
+		if strings.HasPrefix(stripped, "│ ") && strings.HasSuffix(stripped, " │") {
+			inner := strings.TrimSuffix(strings.TrimPrefix(stripped, "│ "), " │")
+			if strings.Contains(inner, "███") && !strings.Contains(inner, "│") && !strings.Contains(inner, "┤") && len([]rune(stripped)) == 120 {
+				foundWideBar = true
+				break
+			}
 		}
 	}
 	if !foundWideBar {

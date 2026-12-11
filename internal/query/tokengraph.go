@@ -455,7 +455,7 @@ func renderTokenTypeBarChart(res *Result, useColor bool, contentWidth, height in
 	}
 
 	fmt.Fprintf(&b, "%*s ┼", yLabelWidth, "0")
-	for x := 0; x < axisWidth; x++ {
+	for x := 0; x < plotWidth; x++ {
 		if tickPos[x] {
 			b.WriteRune('┬')
 		} else {
@@ -470,7 +470,7 @@ func renderTokenTypeBarChart(res *Result, useColor bool, contentWidth, height in
 		dateLayout = "2006-01-02"
 	}
 
-	totalLabelLineWidth := maxInt(prefixWidth+axisWidth, contentWidth)
+	totalLabelLineWidth := contentWidth
 	labelCells := make([]rune, totalLabelLineWidth)
 	for i := range labelCells {
 		labelCells[i] = ' '
@@ -523,12 +523,12 @@ func renderTokenTypeBarChart(res *Result, useColor bool, contentWidth, height in
 	b.WriteString(strings.TrimRight(string(labelCells), " "))
 	b.WriteByte('\n')
 
-	b.WriteString(renderBarChartLegend(res.Metric, prefixWidth, useColor))
+	b.WriteString(renderBarChartLegend(res.Metric, prefixWidth, contentWidth, useColor))
 	b.WriteByte('\n')
 	return b.String()
 }
 
-func renderBarChartLegend(metric string, prefixWidth int, useColor bool) string {
+func renderBarChartLegend(metric string, prefixWidth, contentWidth int, useColor bool) string {
 	type legendLayer struct {
 		label string
 		style barLayerStyle
@@ -554,7 +554,12 @@ func renderBarChartLegend(metric string, prefixWidth int, useColor bool) string 
 	for i, item := range items {
 		parts[i] = item.style.color + "█" + ansiReset + " " + item.label
 	}
-	return strings.Repeat(" ", prefixWidth) + strings.Join(parts, "  ")
+	legendCore := strings.Join(parts, "  ")
+	indent := prefixWidth
+	if contentWidth > 0 && indent+visibleRuneLen(legendCore) > contentWidth {
+		indent = maxInt(0, contentWidth-visibleRuneLen(legendCore))
+	}
+	return strings.Repeat(" ", indent) + legendCore
 }
 
 func minInt(a, b int) int {

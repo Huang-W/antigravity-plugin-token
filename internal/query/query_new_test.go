@@ -91,18 +91,21 @@ func TestRenderStackedBarLargestRemainder(t *testing.T) {
 	}
 	out := query.RenderStackedBar(segments, 50, false)
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) != 2 {
-		t.Fatalf("expected 2 lines (bar + legend), got %d:\n%s", len(lines), out)
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 lines (bar + gap + legend), got %d:\n%s", len(lines), out)
 	}
 	if got := len([]rune(lines[0])); got != 50 {
 		t.Errorf("bar rune width = %d, want 50 (%q)", got, lines[0])
+	}
+	if lines[1] != "" {
+		t.Errorf("expected blank gap line between bar and legend, got %q", lines[1])
 	}
 	// Tiny non-zero Output slice (0.1%) must still get at least 1 character.
 	if !strings.Contains(lines[0], "▒") || !strings.Contains(lines[0], "▓") {
 		t.Errorf("expected tiny non-zero slices to remain visible: %q", lines[0])
 	}
-	if !strings.Contains(lines[1], "Cache Read 99.0%") || !strings.Contains(lines[1], "Output 0.1%") {
-		t.Errorf("unexpected legend: %q", lines[1])
+	if !strings.Contains(lines[2], "Cache Read 99.0%") || !strings.Contains(lines[2], "Output 0.1%") {
+		t.Errorf("unexpected legend: %q", lines[2])
 	}
 }
 

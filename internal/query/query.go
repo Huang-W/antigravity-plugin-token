@@ -683,10 +683,27 @@ func writeChartFooter(b *strings.Builder, res *Result, contentWidth int) {
 	writeResultFooterCore(b, res, false, contentWidth)
 }
 
+func writeChartTokenSummary(b *strings.Builder, res *Result) {
+	writeTokenSummaryLine(b, res, true)
+}
+
+func writeChartModelTable(b *strings.Builder, res *Result, contentWidth int) {
+	writeModelBreakdownTable(b, res, true, contentWidth, false)
+}
+
 func writeResultFooterCore(b *strings.Builder, res *Result, includeSplit bool, contentWidth int) {
+	writeTokenSummaryLine(b, res, !includeSplit)
+	if includeSplit {
+		writeTokenSplit(b, res)
+	}
+	writeModelBreakdownTable(b, res, !includeSplit, contentWidth, true)
+	writeNotice(b, res)
+}
+
+func writeTokenSummaryLine(b *strings.Builder, res *Result, compact bool) {
 	ts := res.TokenSummary
 	if ts.ObservedBuckets > 0 {
-		if !includeSplit {
+		if compact {
 			fmt.Fprintf(b, "Tokens: sum=%s avg=%s max=%s min=%s (%d/%d buckets)\n",
 				formatCompactNumber(*ts.Sum),
 				formatCompactNumber(*ts.Avg),
@@ -708,106 +725,111 @@ func writeResultFooterCore(b *strings.Builder, res *Result, includeSplit bool, c
 			ts.TotalBuckets,
 		)
 	}
+}
 
-	if includeSplit {
-		writeTokenSplit(b, res)
+func writeModelBreakdownTable(b *strings.Builder, res *Result, compact bool, contentWidth int, leadingNewline bool) {
+	if len(res.Models) == 0 {
+		return
+	}
+	if leadingNewline {
+		b.WriteByte('\n')
+	}
+	b.WriteString("By Model:\n")
+	cacheHdr := "Cache Read"
+	if compact {
+		cacheHdr = "Cache"
+	}
+	wModel := len("Model")
+	wSteps := len("Steps")
+	wIn := len("Input")
+	wCache := len(cacheHdr)
+	wOut := len("Output")
+	wTot := len("Total")
+
+	var totalAll int64
+	for _, m := range res.Models {
+		totalAll += m.TotalTokens
+	}
+	mRows := make([]mRow, len(res.Models))
+	for i, m := range res.Models {
+		var mr mRow
+		if compact {
+			mr = mRow{
+				model: m.Model,
+				steps: formatInt64(int64(m.Steps)),
+				in:    formatCompactNumber(float64(m.InputTokens)),
+				cache: formatCompactNumber(float64(m.CacheReadTokens)),
+				out:   formatCompactNumber(float64(m.OutputTokens)),
+				tot:   formatCompactTotalWithShare(m.TotalTokens, totalAll),
+			}
+		} else {
+			mr = mRow{
+				model: m.Model,
+				steps: formatInt64(int64(m.Steps)),
+				in:    formatInt64(m.InputTokens),
+				cache: formatInt64(m.CacheReadTokens),
+				out:   formatInt64(m.OutputTokens),
+				tot:   formatTotalWithShare(m.TotalTokens, totalAll),
+			}
+		}
+		mRows[i] = mr
+		if runeLen(mr.model) > wModel {
+			wModel = runeLen(mr.model)
+		}
+		if len(mr.steps) > wSteps {
+			wSteps = len(mr.steps)
+		}
+		if len(mr.in) > wIn {
+			wIn = len(mr.in)
+		}
+		if len(mr.cache) > wCache {
+			wCache = len(mr.cache)
+		}
+		if len(mr.out) > wOut {
+			wOut = len(mr.out)
+		}
+		if len(mr.tot) > wTot {
+			wTot = len(mr.tot)
+		}
 	}
 
-	if len(res.Models) > 0 {
-		b.WriteString("\nBy Model:\n")
-		cacheHdr := "Cache Read"
-		if !includeSplit {
-			cacheHdr = "Cache"
-		}
-		wModel := len("Model")
-		wSteps := len("Steps")
-		wIn := len("Input")
-		wCache := len(cacheHdr)
-		wOut := len("Output")
-		wTot := len("Total")
-
-		var totalAll int64
-		for _, m := range res.Models {
-			totalAll += m.TotalTokens
-		}
-		mRows := make([]mRow, len(res.Models))
-		for i, m := range res.Models {
-			var mr mRow
-			if !includeSplit {
-				mr = mRow{
-					model: m.Model,
-					steps: formatInt64(int64(m.Steps)),
-					in:    formatCompactNumber(float64(m.InputTokens)),
-					cache: formatCompactNumber(float64(m.CacheReadTokens)),
-					out:   formatCompactNumber(float64(m.OutputTokens)),
-					tot:   formatCompactTotalWithShare(m.TotalTokens, totalAll),
-				}
-			} else {
-				mr = mRow{
-					model: m.Model,
-					steps: formatInt64(int64(m.Steps)),
-					in:    formatInt64(m.InputTokens),
-					cache: formatInt64(m.CacheReadTokens),
-					out:   formatInt64(m.OutputTokens),
-					tot:   formatTotalWithShare(m.TotalTokens, totalAll),
-				}
-			}
-			mRows[i] = mr
-			if runeLen(mr.model) > wModel {
-				wModel = runeLen(mr.model)
-			}
-			if len(mr.steps) > wSteps {
-				wSteps = len(mr.steps)
-			}
-			if len(mr.in) > wIn {
-				wIn = len(mr.in)
-			}
-			if len(mr.cache) > wCache {
-				wCache = len(mr.cache)
-			}
-			if len(mr.out) > wOut {
-				wOut = len(mr.out)
-			}
-			if len(mr.tot) > wTot {
-				wTot = len(mr.tot)
-			}
-		}
-
-		naturalWidth := wModel + wSteps + wIn + wCache + wOut + wTot + 15
-		if contentWidth > 0 && naturalWidth > contentWidth {
+	naturalWidth := wModel + wSteps + wIn + wCache + wOut + wTot + 15
+	if contentWidth > 0 {
+		if naturalWidth > contentWidth {
 			fixedCols := naturalWidth - wModel
 			wModel = maxInt(12, contentWidth-fixedCols)
-		}
-
-		fmt.Fprintf(b, "%s | %*s | %*s | %*s | %*s | %*s\n",
-			padRightRunes("Model", wModel),
-			wSteps, "Steps",
-			wIn, "Input",
-			wCache, cacheHdr,
-			wOut, "Output",
-			wTot, "Total",
-		)
-		fmt.Fprintf(b, "%s-+-%s-+-%s-+-%s-+-%s-+-%s\n",
-			strings.Repeat("-", wModel),
-			strings.Repeat("-", wSteps),
-			strings.Repeat("-", wIn),
-			strings.Repeat("-", wCache),
-			strings.Repeat("-", wOut),
-			strings.Repeat("-", wTot),
-		)
-		for _, mr := range mRows {
-			modelLabel := truncateRunes(mr.model, wModel)
-			fmt.Fprintf(b, "%s | %*s | %*s | %*s | %*s | %*s\n",
-				padRightRunes(modelLabel, wModel),
-				wSteps, mr.steps,
-				wIn, mr.in,
-				wCache, mr.cache,
-				wOut, mr.out,
-				wTot, mr.tot,
-			)
+		} else if compact && naturalWidth < contentWidth {
+			wModel += contentWidth - naturalWidth
 		}
 	}
-	writeNotice(b, res)
+
+	fmt.Fprintf(b, "%s | %*s | %*s | %*s | %*s | %*s\n",
+		padRightRunes("Model", wModel),
+		wSteps, "Steps",
+		wIn, "Input",
+		wCache, cacheHdr,
+		wOut, "Output",
+		wTot, "Total",
+	)
+	fmt.Fprintf(b, "%s-+-%s-+-%s-+-%s-+-%s-+-%s\n",
+		strings.Repeat("-", wModel),
+		strings.Repeat("-", wSteps),
+		strings.Repeat("-", wIn),
+		strings.Repeat("-", wCache),
+		strings.Repeat("-", wOut),
+		strings.Repeat("-", wTot),
+	)
+	for _, mr := range mRows {
+		modelLabel := truncateRunes(mr.model, wModel)
+		fmt.Fprintf(b, "%s | %*s | %*s | %*s | %*s | %*s\n",
+			padRightRunes(modelLabel, wModel),
+			wSteps, mr.steps,
+			wIn, mr.in,
+			wCache, mr.cache,
+			wOut, mr.out,
+			wTot, mr.tot,
+		)
+	}
 }
 
 func renderTrendBar(tokens *float64, maxTokens float64, width int) string {

@@ -74,6 +74,7 @@ func RenderStackedBar(segments []Segment, width int, useColor bool) string {
 		}
 	}
 	b.WriteByte('\n')
+	b.WriteByte('\n')
 
 	// Render inline legend.
 	legend := make([]string, 0, len(segments))
@@ -119,7 +120,7 @@ func renderTokenTypeStackedBarAndTable(res *Result, useColor bool, contentWidth 
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "\nToken Breakdown by Type (%s total | %s steps | cache hit %.0f%%)\n",
+	fmt.Fprintf(&b, "Token Breakdown by Type (%s total | %s steps | cache hit %.0f%%)\n",
 		formatCompactNumber(float64(total)),
 		formatInt64(int64(sp.Steps)),
 		hit,

@@ -1,17 +1,10 @@
 package query
 
 import (
-	"regexp"
 	"strings"
 	"testing"
 	"time"
 )
-
-var ansiRegexp = regexp.MustCompile(`\x1b\[[0-9;]*m`)
-
-func stripANSI(s string) string {
-	return ansiRegexp.ReplaceAllString(s, "")
-}
 
 func ptrF(v float64) *float64 { return &v }
 
@@ -272,6 +265,38 @@ func TestChartScalesAndAlignsToWidth(t *testing.T) {
 	out84 := FormatChart(makeRes(84))
 	out120 := FormatChart(makeRes(120))
 
+	assertBoxedWidth := func(out string, wantWidth int) {
+		t.Helper()
+		lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+		if len(lines) < 3 {
+			t.Fatalf("expected boxed output with >= 3 lines, got %d", len(lines))
+		}
+		for i, line := range lines {
+			stripped := stripANSI(line)
+			if got := runeLen(stripped); got != wantWidth {
+				t.Errorf("line %d visible width = %d, want %d: %q", i, got, wantWidth, stripped)
+			}
+			r := []rune(stripped)
+			first, last := r[0], r[len(r)-1]
+			switch i {
+			case 0:
+				if first != '╭' || last != '╮' {
+					t.Errorf("top border invalid: %q", stripped)
+				}
+			case len(lines) - 1:
+				if first != '╰' || last != '╯' {
+					t.Errorf("bottom border invalid: %q", stripped)
+				}
+			default:
+				if !((first == '│' && last == '│') || (first == '├' && last == '┤')) {
+					t.Errorf("line %d border invalid: %q", i, stripped)
+				}
+			}
+		}
+	}
+	assertBoxedWidth(out84, 84)
+	assertBoxedWidth(out120, 120)
+
 	findLine := func(out string, pred func(string) bool) string {
 		for _, line := range strings.Split(out, "\n") {
 			if pred(line) {
@@ -280,60 +305,61 @@ func TestChartScalesAndAlignsToWidth(t *testing.T) {
 		}
 		return ""
 	}
+	unwrapBox := func(s string) string {
+		stripped := stripANSI(s)
+		stripped = strings.TrimPrefix(stripped, "│ ")
+		return strings.TrimSuffix(stripped, " │")
+	}
 
 	isHorizontalBar := func(s string) bool {
-		stripped := stripANSI(s)
-		return strings.Contains(stripped, "███") && !strings.Contains(stripped, "│") && !strings.Contains(stripped, "┤")
+		inner := unwrapBox(s)
+		return strings.Contains(inner, "███") && !strings.Contains(inner, "│") && !strings.Contains(inner, "┤")
 	}
-	bar84 := stripANSI(findLine(out84, isHorizontalBar))
-	bar120 := stripANSI(findLine(out120, isHorizontalBar))
-	if runeLen(bar84) != 84 {
-		t.Errorf("width=84 stacked bar rune width = %d, want 84", runeLen(bar84))
+	bar84 := unwrapBox(findLine(out84, isHorizontalBar))
+	bar120 := unwrapBox(findLine(out120, isHorizontalBar))
+	if runeLen(bar84) != 80 {
+		t.Errorf("width=84 inner stacked bar rune width = %d, want 80", runeLen(bar84))
 	}
-	if runeLen(bar120) != 120 {
-		t.Errorf("width=120 stacked bar rune width = %d, want 120", runeLen(bar120))
+	if runeLen(bar120) != 116 {
+		t.Errorf("width=120 inner stacked bar rune width = %d, want 116", runeLen(bar120))
 	}
 
 	if !strings.Contains(out120, "Token Breakdown by Type (") || !strings.Contains(out120, "cache hit") {
 		t.Errorf("expected compact Token Breakdown header in width=120 output:\n%s", out120)
 	}
 
-	bmSep84 := findLine(out84, func(s string) bool { return strings.Contains(s, "-+-") })
-	bmSep120 := findLine(out120, func(s string) bool { return strings.Contains(s, "-+-") })
-	if runeLen(bmSep84) <= 0 || runeLen(bmSep84) > 84 {
-		t.Errorf("width=84 By Model separator rune width = %d, want in (0, 84]", runeLen(bmSep84))
+	bmSep84 := unwrapBox(findLine(out84, func(s string) bool { return strings.Contains(s, "-+-") }))
+	bmSep120 := unwrapBox(findLine(out120, func(s string) bool { return strings.Contains(s, "-+-") }))
+	if runeLen(bmSep84) != 80 {
+		t.Errorf("width=84 By Model separator inner width = %d, want 80", runeLen(bmSep84))
 	}
-	if runeLen(bmSep120) > 120 {
-		t.Errorf("width=120 By Model separator rune width = %d, want <= 120", runeLen(bmSep120))
-	}
-	if runeLen(bmSep84) != runeLen(bmSep120) {
-		t.Errorf("expected natural-width By Model separator to match across widths: 84=%d, 120=%d", runeLen(bmSep84), runeLen(bmSep120))
+	if runeLen(bmSep120) != 116 {
+		t.Errorf("width=120 By Model separator inner width = %d, want 116", runeLen(bmSep120))
 	}
 
-	xAxis84 := findLine(out84, func(s string) bool { return strings.Contains(s, "┼") })
-	xAxis120 := findLine(out120, func(s string) bool { return strings.Contains(s, "┼") })
-	if runeLen(xAxis120) <= runeLen(xAxis84) {
-		t.Errorf("expected width=120 X-axis (%d) > width=84 X-axis (%d)", runeLen(xAxis120), runeLen(xAxis84))
+	xAxis84 := stripANSI(findLine(out84, func(s string) bool { return strings.Contains(s, "┼") }))
+	xAxis120 := stripANSI(findLine(out120, func(s string) bool { return strings.Contains(s, "┼") }))
+	if runeLen(xAxis84) != 84 {
+		t.Errorf("width=84 X-axis width = %d, want 84", runeLen(xAxis84))
 	}
-	if runeLen(xAxis84) > 84 {
-		t.Errorf("width=84 X-axis (%d) exceeds 84", runeLen(xAxis84))
-	}
-	if runeLen(xAxis120) > 120 {
-		t.Errorf("width=120 X-axis (%d) exceeds 120", runeLen(xAxis120))
+	if runeLen(xAxis120) != 120 {
+		t.Errorf("width=120 X-axis width = %d, want 120", runeLen(xAxis120))
 	}
 
-	// COLUMNS env var controls auto-detected width when Width == 0, capped at maxAutoContentWidth.
+	// COLUMNS env var controls auto-detected box width when Width == 0, capped at maxAutoContentWidth.
 	t.Setenv("COLUMNS", "110")
 	outEnv := FormatChart(makeRes(0))
-	barEnv := stripANSI(findLine(outEnv, isHorizontalBar))
-	if runeLen(barEnv) != maxAutoContentWidth {
-		t.Errorf("COLUMNS=110 stacked bar rune width = %d, want %d", runeLen(barEnv), maxAutoContentWidth)
+	assertBoxedWidth(outEnv, maxAutoContentWidth)
+	barEnv := unwrapBox(findLine(outEnv, isHorizontalBar))
+	if runeLen(barEnv) != maxAutoContentWidth-4 {
+		t.Errorf("COLUMNS=110 inner stacked bar rune width = %d, want %d", runeLen(barEnv), maxAutoContentWidth-4)
 	}
 
 	t.Setenv("COLUMNS", "80")
 	outEnv80 := FormatChart(makeRes(0))
-	barEnv80 := stripANSI(findLine(outEnv80, isHorizontalBar))
-	if want := 80 - terminalHorizontalMargin; runeLen(barEnv80) != want {
-		t.Errorf("COLUMNS=80 stacked bar rune width = %d, want %d", runeLen(barEnv80), want)
+	assertBoxedWidth(outEnv80, 80-terminalHorizontalMargin)
+	barEnv80 := unwrapBox(findLine(outEnv80, isHorizontalBar))
+	if want := 80 - terminalHorizontalMargin - 4; runeLen(barEnv80) != want {
+		t.Errorf("COLUMNS=80 inner stacked bar rune width = %d, want %d", runeLen(barEnv80), want)
 	}
 }
