@@ -50,11 +50,11 @@ By default, `/tokens` queries a 2-week (`14d`) lookback window in the local time
 - `/tokens --window 30d --format csv`
 - `/tokens status` / `/tokens status --json`
 - `/tokens help` (or `/tokens --help`)
-- `antigravity-plugin-token version` / `antigravity-plugin-token stop` / `antigravity-plugin-token restart` (CLI version and daemon lifecycle management)
+- `antigravity-plugin-token sync` / `antigravity-plugin-token sync --background` / `antigravity-plugin-token version` (CLI sync and version info)
 
 ## Documentation
 
-- [Architecture & Binary Distribution](docs/architecture.md) — directory layout, hooks/sidecar/SQLite WAL design, and binary resolution order.
+- [Architecture & Binary Distribution](docs/architecture.md) — directory layout, hook-driven sync, SQLite WAL design, and binary resolution order.
 - [Configuration & Environment Variables](docs/configuration.md) — storage paths, retention, download overrides, and display options.
 - [CI & Local Development](docs/ci-and-development.md) — `Makefile` targets, smoke tests, 6-platform CI matrix, and weekly update checks.
 - [Release & Promotion Process](docs/release-process.md) — version alignment, release-prep PRs, tag-triggered builds, `agy` GitHub URL verification, and prerelease promotion.

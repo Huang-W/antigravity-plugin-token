@@ -4,7 +4,7 @@
   "displayName": "Antigravity Token Watcher",
   "version": "0.2.0",
   "logo": "assets/logo.svg",
-  "description": "Background singleton token watcher with SQLite WAL persistence and /tokens time-series analytics.",
+  "description": "Hook-driven token usage tracker with SQLite WAL persistence and /tokens time-series analytics.",
   "suggestedPrompts": [
     "/tokens",
     "/tokens 24h",

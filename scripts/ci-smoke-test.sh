@@ -79,15 +79,12 @@ TEST_BRAIN_DIR="${TMP_ROOT}/brain"
 mkdir -p "${TEST_PLUGIN_DATA}" "${TEST_BRAIN_DIR}"
 
 cleanup() {
-  if [ -x "${LAUNCHER}" ]; then
-    PLUGIN_DATA="$(native_path "${TEST_PLUGIN_DATA}")" "${LAUNCHER}" stop >/dev/null 2>&1 || true
-  fi
   [ -d "${TMP_ROOT}" ] && find "${TMP_ROOT}" -type f -print0 | xargs -0 rm -f; find "${TMP_ROOT}" -type d -empty -print0 | xargs -0 rmdir 2>/dev/null || true
 }
 trap cleanup EXIT
 
 echo "=== [1/4] Validating plugin JSON manifests ==="
-for mf in plugin/plugin.json plugin/hooks.json plugin/sidecars/token_watcher/sidecar.json; do
+for mf in plugin/plugin.json plugin/hooks.json; do
   validate_json < "${mf}"
   echo "  OK: ${mf}"
 done
@@ -108,7 +105,7 @@ assert_contains "${VERSION_OUT}" "(${TARGET_OS}/${TARGET_ARCH})" "version"
 "${LAUNCHER}" query --help >/dev/null
 echo "  OK: query --help"
 
-echo "=== [3/4] Running end-to-end daemon, query, hook, and lifecycle tests ==="
+echo "=== [3/4] Running end-to-end sync, query, hook, and status tests ==="
 export PLUGIN_DATA="$(native_path "${TEST_PLUGIN_DATA}")"
 export AGY_TOKEN_BRAIN_DIR="$(native_path "${TEST_BRAIN_DIR}")"
 export NO_COLOR=1
@@ -123,32 +120,31 @@ cat > "${CONV_LOG_DIR}/transcript.jsonl" <<EOF
 {"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"${NOW_UTC}","model":"claude-sonnet-4-5","input_tokens":500,"cache_read_tokens":100,"output_tokens":150}
 EOF
 
-"${LAUNCHER}" ensure-daemon
+"${LAUNCHER}" sync --background
 
 STATUS_OUT=""
 READY=0
 for _ in $(seq 1 30); do
   STATUS_OUT="$("${LAUNCHER}" status --json 2>/dev/null || true)"
   if [ -n "${STATUS_OUT}" ] \
-    && printf '%s' "${STATUS_OUT}" | grep -Eq '"leader_pid"[[:space:]]*:[[:space:]]*[1-9][0-9]*' \
     && printf '%s' "${STATUS_OUT}" | grep -Eq '"token_event_count"[[:space:]]*:[[:space:]]*([2-9]|[1-9][0-9]+)'; then
     READY=1
     break
   fi
-  sleep 0.5
+  sleep 0.2
 done
 
 if [ "${READY}" != "1" ]; then
-  echo "FAIL [daemon readiness]: timed out waiting for token_event_count >= 2" >&2
+  echo "FAIL [sync readiness]: timed out waiting for token_event_count >= 2" >&2
   echo "status output: ${STATUS_OUT}" >&2
-  if [ -f "${TEST_PLUGIN_DATA}/daemon.log" ]; then
-    echo "--- daemon.log ---" >&2
-    cat "${TEST_PLUGIN_DATA}/daemon.log" >&2
+  if [ -f "${TEST_PLUGIN_DATA}/sync.log" ]; then
+    echo "--- sync.log ---" >&2
+    cat "${TEST_PLUGIN_DATA}/sync.log" >&2
   fi
   exit 1
 fi
 printf '%s' "${STATUS_OUT}" | validate_json
-echo "  OK: daemon ingested >= 2 events"
+echo "  OK: sync --background ingested >= 2 events"
 
 Q_JSON="$("${LAUNCHER}" query --window 24h --format json)"
 printf '%s' "${Q_JSON}" | validate_json
@@ -183,19 +179,30 @@ if [ "${HOOK_PASS}" != "{}" ]; then
   exit 1
 fi
 
-HOOK_POST="$(printf '{}\n' | "${LAUNCHER}" hook post-invocation)"
+HOOK_POST="$(printf '{"conversationId":"conv-ci-1"}\n' | "${LAUNCHER}" hook post-invocation)"
 if [ "${HOOK_POST}" != "{}" ]; then
   echo "FAIL [hook post-invocation]: expected '{}', got '${HOOK_POST}'" >&2
   exit 1
 fi
-echo "  OK: hook pre-invocation and post-invocation"
+cat >> "${CONV_LOG_DIR}/transcript.jsonl" <<EOF
+{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"${NOW_UTC}","model":"gemini-2.5-pro","input_tokens":200,"cache_read_tokens":50,"output_tokens":50}
+EOF
+HOOK_POST2="$(printf '{"conversationId":"conv-ci-1"}\n' | "${LAUNCHER}" hook post-invocation)"
+if [ "${HOOK_POST2}" != "{}" ]; then
+  echo "FAIL [hook post-invocation 2]: expected '{}', got '${HOOK_POST2}'" >&2
+  exit 1
+fi
+POST_STATUS="$("${LAUNCHER}" status --json)"
+if ! printf '%s' "${POST_STATUS}" | grep -Eq '"token_event_count"[[:space:]]*:[[:space:]]*3'; then
+  echo "FAIL [post-invocation incremental sync]: expected token_event_count == 3" >&2
+  printf '%s\n' "${POST_STATUS}" >&2
+  exit 1
+fi
+echo "  OK: hook pre-invocation and post-invocation (incremental sync)"
 
 DUMP_OUT="$("${LAUNCHER}" dump-command-usage)"
 assert_contains "${DUMP_OUT}" "/tokens" "dump-command-usage"
 echo "  OK: dump-command-usage"
-
-"${LAUNCHER}" stop
-echo "  OK: daemon stopped"
 
 echo "=== [4/4] Testing launcher auto-download, checksum verification, and env overrides ==="
 ISO_PLUGIN="${TMP_ROOT}/isolated/plugin"

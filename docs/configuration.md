@@ -1,15 +1,14 @@
 # Configuration & Environment Variables
 
-All runtime behavior for the daemon, query engine, and launcher can be configured via environment variables:
+All runtime behavior for the sync engine, query engine, and launcher can be configured via environment variables:
 
-## Storage & Watcher
+## Storage & Sync
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `PLUGIN_DATA` | `~/.gemini/antigravity-cli/plugin_data/agy-token` | Base state directory for `watcher.db`, `watcher.lock`, `watcher.sock`, and `daemon.log`. |
+| `PLUGIN_DATA` | `~/.gemini/antigravity-cli/plugin_data/agy-token` | Base state directory for `watcher.db`, `watcher.lock`, and `sync.log`. |
 | `AGY_TOKEN_DB_PATH` | `${PLUGIN_DATA}/watcher.db` | Explicit SQLite database file path override. |
 | `AGY_TOKEN_BRAIN_DIR` | `~/.gemini/antigravity-cli/brain` | Directory containing per-conversation `transcript.jsonl` files. |
-| `AGY_TOKEN_RESCAN_INTERVAL` | `1m` | Interval between periodic filesystem rescans of `AGY_TOKEN_BRAIN_DIR`. |
 | `AGY_TOKEN_RETENTION` | `365d` | Maximum age of stored `token_events` by timestamp (supports `1y`, `90d`, Go durations, or `0`/`none` to disable). |
 
 ## Binary Download Overrides

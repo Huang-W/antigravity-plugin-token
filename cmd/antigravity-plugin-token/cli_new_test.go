@@ -3,9 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"os"
+	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -52,7 +51,7 @@ func TestPreInvocationStatusAndHelp(t *testing.T) {
 		LastUserInput:  "/tokens status",
 		HookEventName:  "PreInvocation",
 	})
-	if len(statusOut.InjectSteps) != 1 || !strings.Contains(statusOut.InjectSteps[0].UserMessage, "Antigravity Token Watcher") || !strings.Contains(statusOut.InjectSteps[0].UserMessage, "Daemon:") {
+	if len(statusOut.InjectSteps) != 1 || !strings.Contains(statusOut.InjectSteps[0].UserMessage, "Antigravity Token Tracker") || !strings.Contains(statusOut.InjectSteps[0].UserMessage, "Sync:") {
 		t.Errorf("unexpected /tokens status output: %+v", statusOut)
 	}
 
@@ -210,49 +209,33 @@ func TestCustomWindowSpecs(t *testing.T) {
 	}
 }
 
-func TestWatchConfigReloadOnSIGINT(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	t.Setenv("AGY_TOKEN_RESCAN_INTERVAL", "2m")
-	t.Setenv("AGY_TOKEN_RETENTION", "30d")
-
-	sigCh := make(chan os.Signal, 1)
-	reloaded := make(chan config.Config, 1)
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		watchConfigReload(ctx, sigCh, func(cfg config.Config) {
-			reloaded <- cfg
-		})
-	}()
-
-	// Mutate environment and deliver SIGINT; listener must reload without exiting.
-	t.Setenv("AGY_TOKEN_RESCAN_INTERVAL", "5m")
-	t.Setenv("AGY_TOKEN_RETENTION", "90d")
-	sigCh <- syscall.SIGINT
-
-	select {
-	case got := <-reloaded:
-		if got.RescanInterval != 5*time.Minute {
-			t.Errorf("RescanInterval = %v, want 5m", got.RescanInterval)
-		}
-		if got.Retention != 90*24*time.Hour {
-			t.Errorf("Retention = %v, want 90d", got.Retention)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for SIGINT config reload")
+func TestStatusReportDaemonless(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := config.Config{
+		DataDir:  tmp,
+		DBPath:   filepath.Join(tmp, "watcher.db"),
+		LockPath: filepath.Join(tmp, "watcher.lock"),
+		BrainDir: filepath.Join(tmp, "brain"),
 	}
 
-	if ctx.Err() != nil {
-		t.Fatalf("context cancelled unexpectedly on SIGINT: %v", ctx.Err())
+	// Before DB initialization, status returns source="none".
+	rep, err := buildStatusReport(cfg)
+	if err != nil {
+		t.Fatalf("buildStatusReport (none) failed: %v", err)
+	}
+	if rep.Source != "none" || rep.SyncInProgress {
+		t.Fatalf("unexpected status before init: %+v", rep)
 	}
 
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("watchConfigReload did not exit after context cancellation")
+	// After syncOnce, status returns source="sqlite" and idle text.
+	if synced, err := syncOnce(context.Background(), cfg, "", true); err != nil || !synced {
+		t.Fatalf("syncOnce failed: synced=%v err=%v", synced, err)
+	}
+	out, format, err := executeStatus(cfg, nil)
+	if err != nil {
+		t.Fatalf("executeStatus failed: %v", err)
+	}
+	if format != "text" || !strings.Contains(out, "Sync:     idle") || !strings.Contains(out, "[source: sqlite]") {
+		t.Fatalf("unexpected status output (%s):\n%s", format, out)
 	}
 }

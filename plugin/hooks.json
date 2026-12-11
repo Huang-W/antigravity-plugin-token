@@ -3,8 +3,8 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "./bin/antigravity-plugin-token ensure-daemon",
-        "timeout": 30
+        "command": "./bin/antigravity-plugin-token sync --background",
+        "timeout": 10
       }
     ],
     "PreInvocation": [

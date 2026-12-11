@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
 )
 
 func TestAcquireLeaderHandoffAndCancel(t *testing.T) {
@@ -29,9 +27,6 @@ func TestAcquireLeaderHandoffAndCancel(t *testing.T) {
 	pid, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
 	if err != nil || pid != os.Getpid() {
 		t.Fatalf("lockfile PID = %q, want %d (err=%v)", string(rawPID), os.Getpid(), err)
-	}
-	if gotPID, err := ReadLockPID(lockPath); err != nil || gotPID != os.Getpid() {
-		t.Fatalf("ReadLockPID(%q) = (%d, %v), want (%d, nil)", lockPath, gotPID, err, os.Getpid())
 	}
 
 	// Standby with short timeout should cancel cleanly while leader1 holds lock.
@@ -83,84 +78,37 @@ func TestAcquireLeaderHandoffAndCancel(t *testing.T) {
 	}
 }
 
-func TestServeAndQueryStatusSocket(t *testing.T) {
-	// Keep the Unix socket path short to stay well below macOS's 104-byte sun_path limit.
-	sockDir, err := os.MkdirTemp("", "agy-*")
+func TestTryAcquireLeader(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "run", "watcher.lock")
+
+	s1, acquired, err := TryAcquireLeader(context.Background(), lockPath)
 	if err != nil {
-		t.Fatalf("create temp socket dir: %v", err)
+		t.Fatalf("first TryAcquireLeader failed: %v", err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
-	sockPath := filepath.Join(sockDir, "w.sock")
-
-	// Create a stale file at sockPath to verify ServeStatusSocket cleans it up.
-	if err := os.WriteFile(sockPath, []byte("stale"), 0o600); err != nil {
-		t.Fatalf("write stale socket failed: %v", err)
+	if !acquired || s1 == nil {
+		t.Fatalf("expected acquired=true, got acquired=%v s1=%v", acquired, s1)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	startedAt := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
-	lastTok := startedAt.Add(30 * time.Second)
-	want := schema.WatcherStatus{
-		LeaderPID:        4242,
-		StartedAt:        startedAt,
-		DBPath:           "/tmp/watcher.db",
-		BrainDir:         "/tmp/brain",
-		TokenEventCount:  12,
-		TrackedFiles:     2,
-		LastTokenEventAt: &lastTok,
-	}
-
-	serveErrCh := make(chan error, 1)
-	go func() {
-		serveErrCh <- ServeStatusSocket(ctx, sockPath, func(context.Context) (schema.WatcherStatus, error) {
-			return want, nil
-		})
-	}()
-
-	// Poll briefly until socket is ready.
-	var got *schema.WatcherStatus
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		select {
-		case serr := <-serveErrCh:
-			t.Fatalf("ServeStatusSocket exited early: %v", serr)
-		default:
-		}
-		got, err = QueryStatusSocket(context.Background(), sockPath)
-		if err == nil {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	// Second non-blocking attempt while held should return (nil, false, nil) immediately.
+	s2, acquired2, err := TryAcquireLeader(context.Background(), lockPath)
 	if err != nil {
-		t.Fatalf("QueryStatusSocket failed: %v", err)
+		t.Fatalf("second TryAcquireLeader failed: %v", err)
 	}
-
-	if got.LeaderPID != want.LeaderPID ||
-		got.TokenEventCount != want.TokenEventCount ||
-		got.TrackedFiles != want.TrackedFiles ||
-		got.DBPath != want.DBPath ||
-		got.BrainDir != want.BrainDir {
-		t.Fatalf("got status = %+v, want %+v", got, want)
-	}
-	if got.LastTokenEventAt == nil || !got.LastTokenEventAt.Equal(lastTok) {
-		t.Fatalf("LastTokenEventAt = %v, want %v", got.LastTokenEventAt, lastTok)
-	}
-
-	// Cancel context and verify clean shutdown and socket removal.
-	cancel()
-	select {
-	case err := <-serveErrCh:
-		if err != nil {
-			t.Fatalf("ServeStatusSocket returned error on shutdown: %v", err)
+	if acquired2 || s2 != nil {
+		if s2 != nil {
+			_ = s2.Release()
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("ServeStatusSocket did not stop on cancel")
+		t.Fatalf("expected acquired=false while locked, got acquired=%v", acquired2)
 	}
 
-	if _, err := os.Stat(sockPath); !os.IsNotExist(err) {
-		t.Fatalf("expected socket %s to be removed on shutdown, stat err=%v", sockPath, err)
+	if err := s1.Release(); err != nil {
+		t.Fatalf("s1.Release failed: %v", err)
 	}
+
+	// After release, TryAcquireLeader should succeed again.
+	s3, acquired3, err := TryAcquireLeader(context.Background(), lockPath)
+	if err != nil || !acquired3 || s3 == nil {
+		t.Fatalf("TryAcquireLeader after release = (%v, %v, %v), want acquired=true", s3, acquired3, err)
+	}
+	_ = s3.Release()
 }

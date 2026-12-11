@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"github.com/Huang-W/antigravity-plugin-token/internal/config"
 	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
 	"github.com/Huang-W/antigravity-plugin-token/internal/store"
+	"github.com/Huang-W/antigravity-plugin-token/internal/watcher"
 )
 
 func TestParseTokensSlashCommand(t *testing.T) {
@@ -323,5 +326,92 @@ func TestHandlePreInvocationPlanModeShortCircuit(t *testing.T) {
 	}
 	if len(out.InjectSteps) == 0 || strings.TrimSpace(out.InjectSteps[0].UserMessage) == "" {
 		t.Fatalf("expected non-empty InjectSteps, got %+v", out.InjectSteps)
+	}
+}
+
+func TestHookSyncsTranscriptsDaemonless(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := config.Config{
+		DataDir:  tmp,
+		DBPath:   filepath.Join(tmp, "watcher.db"),
+		LockPath: filepath.Join(tmp, "watcher.lock"),
+		BrainDir: filepath.Join(tmp, "brain"),
+	}
+
+	writeLine := func(convID string, step int, model string, tokens int64) {
+		p := filepath.Join(cfg.BrainDir, convID, ".system_generated", "logs", "transcript.jsonl")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(schema.TranscriptLine{
+			StepIndex:   step,
+			Source:      "MODEL",
+			Type:        "PLANNER_RESPONSE",
+			Status:      "DONE",
+			CreatedAt:   time.Now().UTC().Format(time.RFC3339Nano),
+			Model:       model,
+			InputTokens: tokens,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = f.Write(append(b, '\n'))
+		_ = f.Close()
+	}
+
+	writeLine("conv-active", 0, "gemini-2.5-pro", 100)
+	writeLine("conv-other", 0, "claude-sonnet", 200)
+
+	// 1. PostInvocation while lock is held must skip without blocking.
+	held, err := watcher.AcquireLeader(context.Background(), cfg.LockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handlePostInvocation(cfg, schema.HookInput{
+		ConversationID: "conv-active",
+		LastUserInput:  "hi",
+		HookEventName:  "PostInvocation",
+	})
+	_ = held.Release()
+	if _, err := os.Stat(cfg.DBPath); !os.IsNotExist(err) {
+		t.Fatalf("expected DB not to be created while lock was held")
+	}
+
+	// 2. PostInvocation when unlocked syncs only conv-active.
+	handlePostInvocation(cfg, schema.HookInput{
+		ConversationID: "conv-active",
+		LastUserInput:  "hi",
+		HookEventName:  "PostInvocation",
+	})
+	st, err := store.Open(cfg.DBPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := st.QueryTokenEvents(context.Background(), time.Time{}, time.Time{}, "")
+	_ = st.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].ConversationID != "conv-active" {
+		t.Fatalf("expected only conv-active synced on PostInvocation, got %+v", events)
+	}
+
+	// 3. PreInvocation (/tokens) syncs all remaining transcripts (including conv-other) before rendering.
+	out := handlePreInvocation(cfg, schema.HookInput{
+		ConversationID: "conv-active",
+		LastUserInput:  "/tokens 24h --format json",
+		HookEventName:  "PreInvocation",
+		InvocationNum:  0,
+	})
+	if out.TerminationBehavior != "terminate" || len(out.InjectSteps) != 1 {
+		t.Fatalf("unexpected PreInvocation output: %+v", out)
+	}
+	msg := out.InjectSteps[0].UserMessage
+	if !strings.Contains(msg, "gemini-2.5-pro") || !strings.Contains(msg, "claude-sonnet") {
+		t.Fatalf("expected PreInvocation to sync conv-other too, got:\n%s", msg)
 	}
 }
