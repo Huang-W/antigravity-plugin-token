@@ -1,4 +1,4 @@
-// Command antigravity-plugin-token runs the singleton Antigravity CLI token watcher daemon and provides query and status subcommands.
+// Command antigravity-plugin-token incrementally syncs Antigravity CLI token transcripts and provides query, hook, and status subcommands.
 package main
 
 import (
@@ -11,13 +11,9 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
-	"sync"
-	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -41,18 +37,12 @@ func main() {
 
 	var err error
 	switch subcmd {
-	case "daemon":
-		err = runDaemon(args)
-	case "ensure-daemon":
-		err = runEnsureDaemon(args)
+	case "sync":
+		err = runSync(args)
 	case "query":
 		err = runQuery(args)
 	case "status":
 		err = runStatus(args)
-	case "stop":
-		err = runStop(args)
-	case "restart":
-		err = runRestart(args)
 	case "hook":
 		err = runHook(args)
 	case "dump-command-usage":
@@ -79,33 +69,37 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: antigravity-plugin-token <command> [flags]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Commands:")
-	fmt.Fprintln(w, "  daemon              Run the singleton background watcher daemon")
-	fmt.Fprintln(w, "  ensure-daemon       Start the background watcher daemon if not already running")
+	fmt.Fprintln(w, "  sync                Incrementally sync transcripts to SQLite (--background, --conversation <id>)")
 	fmt.Fprintln(w, "  query               Query aggregated token usage")
-	fmt.Fprintln(w, "  status              Print watcher daemon and database status (human-readable, or --json)")
-	fmt.Fprintln(w, "  stop                Stop the running background watcher daemon")
-	fmt.Fprintln(w, "  restart             Restart the background watcher daemon")
+	fmt.Fprintln(w, "  status              Print token store and sync status (human-readable, or --json)")
 	fmt.Fprintln(w, "  hook                Handle Antigravity CLI hook events (pre-invocation, post-invocation)")
 	fmt.Fprintln(w, "  dump-command-usage  Dump persisted slash-command usage logs as JSONL")
 	fmt.Fprintln(w, "  version             Print version information")
 }
 
-func runEnsureDaemon(args []string) error {
-	fs := flag.NewFlagSet("ensure-daemon", flag.ContinueOnError)
+func runSync(args []string) error {
+	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
+	bgFlag := fs.Bool("background", false, "spawn a detached one-shot sync process and return immediately")
+	convFlag := fs.String("conversation", "", "sync only a specific conversation ID")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	return ensureDaemon(config.Load())
+
+	cfg := config.Load()
+	convID := strings.TrimSpace(*convFlag)
+	if *bgFlag {
+		return startBackgroundSync(cfg, convID)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	_, err := syncOnce(ctx, cfg, convID, true)
+	return err
 }
 
-// ensureDaemon ensures the background watcher daemon is running, spawning a
-// detached daemon process if neither the status socket nor the leader lock is active.
-func ensureDaemon(cfg config.Config) error {
-	checkCtx, checkCancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	_, sockErr := watcher.QueryStatusSocket(checkCtx, cfg.SocketPath)
-	checkCancel()
-	if sockErr == nil || watcher.ProbeLeaderActive(cfg.LockPath) {
+func startBackgroundSync(cfg config.Config, conversationID string) error {
+	if watcher.ProbeLeaderActive(cfg.LockPath) {
 		return nil
 	}
 
@@ -113,10 +107,10 @@ func ensureDaemon(cfg config.Config) error {
 		return fmt.Errorf("create data dir %s: %w", cfg.DataDir, err)
 	}
 
-	logPath := filepath.Join(cfg.DataDir, "daemon.log")
+	logPath := filepath.Join(cfg.DataDir, "sync.log")
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return fmt.Errorf("open daemon log %s: %w", logPath, err)
+		return fmt.Errorf("open sync log %s: %w", logPath, err)
 	}
 
 	exe, err := os.Executable()
@@ -125,7 +119,11 @@ func ensureDaemon(cfg config.Config) error {
 		return fmt.Errorf("resolve executable: %w", err)
 	}
 
-	cmd := exec.Command(exe, "daemon")
+	cmdArgs := []string{"sync"}
+	if conversationID != "" {
+		cmdArgs = append(cmdArgs, "--conversation", conversationID)
+	}
+	cmd := exec.Command(exe, cmdArgs...)
 	detachCmd(cmd)
 	cmd.Stdin = nil
 	cmd.Stdout = logFile
@@ -134,173 +132,61 @@ func ensureDaemon(cfg config.Config) error {
 
 	if err := cmd.Start(); err != nil {
 		_ = logFile.Close()
-		return fmt.Errorf("start daemon: %w", err)
+		return fmt.Errorf("start background sync: %w", err)
 	}
 	_ = logFile.Close()
-
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		pollCtx, pollCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		ws, sErr := watcher.QueryStatusSocket(pollCtx, cfg.SocketPath)
-		pollCancel()
-		if sErr == nil && ws != nil && ws.LastScanAt != nil {
-			return nil
-		}
-		if time.Now().After(deadline) {
-			return nil
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	return nil
 }
 
-func runDaemon(args []string) error {
-	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-
-	cfg := config.Load()
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
-		Level: slog.LevelInfo,
-	}))
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
-	defer stop()
-
-	sigIntCh := make(chan os.Signal, 1)
-	signal.Notify(sigIntCh, syscall.SIGINT)
-	defer signal.Stop(sigIntCh)
-
-	standbyTimer := time.AfterFunc(150*time.Millisecond, func() {
-		logger.Info("standing by for singleton leader lock", "lock_path", cfg.LockPath)
-	})
-	leader, err := watcher.AcquireLeader(ctx, cfg.LockPath)
-	standbyTimer.Stop()
-	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return nil
+// syncOnce acquires watcher.lock (blocking or non-blocking), opens SQLite read-write,
+// and runs either single-conversation sync or ScanAll. Returns (false, nil) when
+// blocking=false and another process already holds watcher.lock.
+func syncOnce(ctx context.Context, cfg config.Config, conversationID string, blocking bool) (bool, error) {
+	var (
+		leader *watcher.Singleton
+		err    error
+	)
+	if blocking {
+		leader, err = watcher.AcquireLeader(ctx, cfg.LockPath)
+		if err != nil {
+			return false, fmt.Errorf("acquire sync lock: %w", err)
 		}
-		return fmt.Errorf("acquire singleton leader: %w", err)
-	}
-	defer func() {
-		if relErr := leader.Release(); relErr != nil {
-			logger.Warn("failed to release leader lock", "err", relErr)
+	} else {
+		var acquired bool
+		leader, acquired, err = watcher.TryAcquireLeader(ctx, cfg.LockPath)
+		if err != nil {
+			return false, fmt.Errorf("try acquire sync lock: %w", err)
 		}
-	}()
-	logger.Info("acquired singleton leader lock", "lock_path", cfg.LockPath, "pid", os.Getpid())
+		if !acquired {
+			return false, nil
+		}
+	}
+	defer func() { _ = leader.Release() }()
 
 	st, err := store.Open(cfg.DBPath, false)
 	if err != nil {
-		return fmt.Errorf("open store: %w", err)
+		return false, fmt.Errorf("open store: %w", err)
 	}
-	defer func() {
-		if closeErr := st.Close(); closeErr != nil {
-			logger.Warn("failed to close store", "err", closeErr)
-		}
-	}()
+	defer func() { _ = st.Close() }()
 
-	startedAt := time.Now().UTC()
-	if err := st.SetMeta(ctx, "leader_pid", strconv.Itoa(os.Getpid())); err != nil {
-		return fmt.Errorf("record leader_pid meta: %w", err)
-	}
-	if err := st.SetMeta(ctx, "started_at", startedAt.Format(time.RFC3339Nano)); err != nil {
-		return fmt.Errorf("record started_at meta: %w", err)
-	}
-	if err := st.SetMeta(ctx, "version", version); err != nil {
-		return fmt.Errorf("record version meta: %w", err)
-	}
+	_ = st.SetMeta(ctx, "version", version)
 
-	workerCtx, cancelWorkers := context.WithCancel(ctx)
-	defer cancelWorkers()
-
-	var cfgMu sync.RWMutex
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+		Level: slog.LevelWarn,
+	}))
 	tailer := watcher.NewTailer(cfg.BrainDir, st, logger)
 	tailer.SetRetention(cfg.Retention)
 
-	statusFn := func(sctx context.Context) (schema.WatcherStatus, error) {
-		cfgMu.RLock()
-		curCfg := cfg
-		cfgMu.RUnlock()
-		ws, err := collectStoreStatus(sctx, st, curCfg, os.Getpid(), startedAt)
-		if err != nil {
-			return schema.WatcherStatus{}, err
+	if strings.TrimSpace(conversationID) != "" {
+		if _, err := tailer.SyncConversation(ctx, conversationID); err != nil {
+			return true, fmt.Errorf("sync conversation %s: %w", conversationID, err)
 		}
-		ws.Version = version
-		return ws, nil
+		return true, nil
 	}
-
-	var wg sync.WaitGroup
-	errCh := make(chan error, 2)
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		watchConfigReload(workerCtx, sigIntCh, func(newCfg config.Config) {
-			cfgMu.Lock()
-			if newCfg.DataDir != cfg.DataDir || newCfg.DBPath != cfg.DBPath ||
-				newCfg.LockPath != cfg.LockPath || newCfg.SocketPath != cfg.SocketPath {
-				logger.Warn("ignored immutable path change on SIGINT reload; restart daemon to apply",
-					"data_dir", newCfg.DataDir,
-					"db_path", newCfg.DBPath,
-				)
-			}
-			cfg.BrainDir = newCfg.BrainDir
-			cfg.RescanInterval = newCfg.RescanInterval
-			cfg.Retention = newCfg.Retention
-			cfgMu.Unlock()
-
-			tailer.Reload(newCfg.BrainDir, newCfg.Retention, newCfg.RescanInterval)
-			logger.Info("reloaded configuration on SIGINT",
-				"brain_dir", newCfg.BrainDir,
-				"rescan_interval", newCfg.RescanInterval,
-				"retention", newCfg.Retention,
-			)
-		})
-	}()
-
-	runWorker := func(name string, fn func() error) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if wErr := fn(); wErr != nil {
-				errCh <- fmt.Errorf("%s: %w", name, wErr)
-				cancelWorkers()
-			}
-		}()
+	if _, err := tailer.ScanAll(ctx); err != nil {
+		return true, fmt.Errorf("scan transcripts: %w", err)
 	}
-
-	runWorker("status-socket", func() error {
-		return watcher.ServeStatusSocket(workerCtx, cfg.SocketPath, statusFn)
-	})
-	runWorker("transcript-tailer", func() error {
-		return tailer.Run(workerCtx, cfg.RescanInterval)
-	})
-
-	<-workerCtx.Done()
-	logger.Info("shutting down watcher daemon")
-	cancelWorkers()
-	wg.Wait()
-	close(errCh)
-
-	var firstErr error
-	for wErr := range errCh {
-		if firstErr == nil {
-			firstErr = wErr
-		}
-	}
-	return firstErr
-}
-
-func watchConfigReload(ctx context.Context, sigCh <-chan os.Signal, onReload func(config.Config)) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-sigCh:
-			onReload(config.Load())
-		}
-	}
+	return true, nil
 }
 
 func runQuery(args []string) error {
@@ -578,6 +464,11 @@ func handlePostInvocation(cfg config.Config, in schema.HookInput) schema.HookOut
 			ShortCircuited: false,
 		})
 	}
+	if strings.TrimSpace(in.ConversationID) != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, _ = syncOnce(ctx, cfg, in.ConversationID, false)
+		cancel()
+	}
 	return schema.HookOutput{}
 }
 
@@ -606,14 +497,5 @@ func runStatus(args []string) error {
 	} else {
 		fmt.Print(rendered)
 	}
-	return nil
-}
-
-func printStatusJSON(rep statusReport) error {
-	b, err := json.MarshalIndent(rep, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshal status json: %w", err)
-	}
-	fmt.Println(string(b))
 	return nil
 }

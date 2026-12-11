@@ -66,18 +66,12 @@ type TokenEvent struct {
 	TotalTokens int64 `json:"total_tokens"`
 }
 
-// WatcherStatus summarizes the runtime and storage health of the watcher daemon.
+// WatcherStatus summarizes the runtime and storage health of the token store.
 type WatcherStatus struct {
-	// LeaderPID is the OS process ID of the active watcher leader process.
-	LeaderPID int `json:"leader_pid"`
-
-	// StartedAt is the timestamp when the active watcher leader started.
-	StartedAt time.Time `json:"started_at"`
-
-	// Version is the semantic version reported by the watcher daemon.
+	// Version is the semantic version reported by the token tracker.
 	Version string `json:"version,omitempty"`
 
-	// DBPath is the filesystem path to the SQLite database used by the watcher.
+	// DBPath is the filesystem path to the SQLite database.
 	DBPath string `json:"db_path"`
 
 	// BrainDir is the root directory scanned for conversation transcripts.

@@ -19,10 +19,9 @@ import (
 
 	"github.com/Huang-W/antigravity-plugin-token/internal/schema"
 	"github.com/Huang-W/antigravity-plugin-token/internal/store"
-	"github.com/fsnotify/fsnotify"
 )
 
-// NewTailer constructs a Tailer that watches brainDir and persists parsed token events to st.
+// NewTailer constructs a Tailer that scans brainDir and persists parsed token events to st.
 // If logger is nil, log output is discarded.
 func NewTailer(brainDir string, st *store.Store, logger *slog.Logger) *Tailer {
 	if logger == nil {
@@ -32,32 +31,6 @@ func NewTailer(brainDir string, st *store.Store, logger *slog.Logger) *Tailer {
 		brainDir: filepath.Clean(brainDir),
 		store:    st,
 		logger:   logger,
-		reloadCh: make(chan time.Duration, 1),
-	}
-}
-
-// Reload updates runtime-configurable tailer settings and notifies Run to
-// reset its rescan ticker and rescan immediately.
-func (t *Tailer) Reload(brainDir string, retention, rescanInterval time.Duration) {
-	t.mu.Lock()
-	if strings.TrimSpace(brainDir) != "" {
-		t.brainDir = filepath.Clean(brainDir)
-	}
-	if retention < 0 {
-		retention = 0
-	}
-	t.retention = retention
-	t.mu.Unlock()
-
-	if rescanInterval <= 0 {
-		rescanInterval = defaultRescanInterval
-	}
-	if t.reloadCh != nil {
-		select {
-		case <-t.reloadCh:
-		default:
-		}
-		t.reloadCh <- rescanInterval
 	}
 }
 
@@ -317,104 +290,14 @@ func (t *Tailer) tailFileLocked(ctx context.Context, path, conversationID string
 	return inserted, nil
 }
 
-// Run performs an initial ScanAll, watches brainDir recursively via fsnotify, and runs
-// periodic safety rescans every rescanInterval (defaulting to 1m if <= 0) until ctx is cancelled.
-func (t *Tailer) Run(ctx context.Context, rescanInterval time.Duration) error {
-	if rescanInterval <= 0 {
-		rescanInterval = defaultRescanInterval
+// SyncConversation incrementally tails the transcript.jsonl file for a single conversationID,
+// avoiding a full WalkDir of brainDir. Invalid or traversal conversationIDs are ignored as (0, nil).
+func (t *Tailer) SyncConversation(ctx context.Context, conversationID string) (int64, error) {
+	convID := strings.TrimSpace(conversationID)
+	if convID == "" || convID == "." || convID == ".." ||
+		strings.ContainsAny(convID, "/\\") || strings.ContainsRune(convID, filepath.Separator) {
+		return 0, nil
 	}
-
-	if _, err := t.ScanAll(ctx); err != nil && ctx.Err() == nil {
-		t.logger.Warn("initial transcript scan failed", "err", err)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil
-	}
-
-	watcher, err := fsnotify.NewWatcher()
-	if err != nil {
-		return fmt.Errorf("create fsnotify watcher: %w", err)
-	}
-	defer watcher.Close()
-
-	addWatches := func(root string) {
-		if _, err := os.Stat(root); err != nil {
-			return
-		}
-		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil || !d.IsDir() {
-				return nil
-			}
-			if err := watcher.Add(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				t.logger.Debug("fsnotify add dir failed", "dir", path, "err", err)
-			}
-			return nil
-		})
-	}
-
-	ensureParentWatch := func(root string) {
-		addWatches(root)
-		if _, err := os.Stat(root); errors.Is(err, fs.ErrNotExist) {
-			// Watch parent dir if it exists so creation of brainDir itself is observed immediately.
-			parent := filepath.Dir(root)
-			if _, pErr := os.Stat(parent); pErr == nil {
-				_ = watcher.Add(parent)
-			}
-		}
-	}
-
-	ensureParentWatch(t.getBrainDir())
-
-	ticker := time.NewTicker(rescanInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case newInterval := <-t.reloadCh:
-			if newInterval <= 0 {
-				newInterval = defaultRescanInterval
-			}
-			ticker.Reset(newInterval)
-			ensureParentWatch(t.getBrainDir())
-			if _, err := t.ScanAll(ctx); err != nil && ctx.Err() == nil {
-				t.logger.Warn("transcript rescan after reload failed", "err", err)
-			}
-		case event, ok := <-watcher.Events:
-			if !ok {
-				return nil
-			}
-			curBrainDir := t.getBrainDir()
-			if event.Has(fsnotify.Create) {
-				cleanedName := filepath.Clean(event.Name)
-				if cleanedName == curBrainDir || strings.HasPrefix(cleanedName, curBrainDir+string(filepath.Separator)) {
-					if info, err := os.Stat(cleanedName); err == nil && info.IsDir() {
-						addWatches(cleanedName)
-						t.mu.Lock()
-						_, _ = t.scanDirLocked(ctx, cleanedName)
-						t.mu.Unlock()
-						continue
-					}
-				}
-			}
-			if event.Has(fsnotify.Write) || event.Has(fsnotify.Create) {
-				if convID, ok := conversationIDForPathInRoot(curBrainDir, event.Name); ok {
-					if _, err := t.tailFile(ctx, event.Name, convID); err != nil && ctx.Err() == nil {
-						t.logger.Warn("failed to tail modified transcript", "path", event.Name, "err", err)
-					}
-				}
-			}
-		case wErr, ok := <-watcher.Errors:
-			if !ok {
-				return nil
-			}
-			t.logger.Warn("fsnotify watcher error", "err", wErr)
-		case <-ticker.C:
-			ensureParentWatch(t.getBrainDir())
-			if _, err := t.ScanAll(ctx); err != nil && ctx.Err() == nil {
-				t.logger.Warn("periodic transcript rescan failed", "err", err)
-			}
-		}
-	}
+	path := filepath.Join(t.getBrainDir(), convID, ".system_generated", "logs", "transcript.jsonl")
+	return t.tailFile(ctx, path, convID)
 }

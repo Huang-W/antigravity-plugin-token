@@ -15,7 +15,6 @@ import (
 	"github.com/Huang-W/antigravity-plugin-token/internal/config"
 	"github.com/Huang-W/antigravity-plugin-token/internal/query"
 	"github.com/Huang-W/antigravity-plugin-token/internal/store"
-	"github.com/Huang-W/antigravity-plugin-token/internal/watcher"
 )
 
 var valueQueryFlags = map[string]bool{
@@ -250,22 +249,23 @@ func executeQuery(cfg config.Config, args []string, sessionConvID string) (strin
 	}
 
 	var notice string
-	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-		if dbPath == cfg.DBPath {
-			if err := ensureDaemon(cfg); err != nil {
-				return "", "", fmt.Errorf("ensure watcher daemon: %w", err)
+	if dbPath == cfg.DBPath {
+		syncCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, syncErr := syncOnce(syncCtx, cfg, "", true)
+		cancel()
+		if syncErr != nil {
+			if _, statErr := os.Stat(dbPath); statErr == nil && errors.Is(syncErr, context.DeadlineExceeded) {
+				notice = "background sync is still in progress; recent events may still be catching up."
+			} else if errors.Is(statErr, os.ErrNotExist) {
+				return "", "", fmt.Errorf("sync token database: %w", syncErr)
 			}
 		}
-		if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-			return "", "", fmt.Errorf("watcher database not found at %s: the watcher daemon has not initialized yet (start it with `antigravity-plugin-token daemon`)", dbPath)
-		} else if err != nil {
-			return "", "", fmt.Errorf("stat database %s: %w", dbPath, err)
-		}
+	}
+
+	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
+		return "", "", fmt.Errorf("token database not found at %s (run `antigravity-plugin-token sync` to initialize)", dbPath)
 	} else if err != nil {
 		return "", "", fmt.Errorf("stat database %s: %w", dbPath, err)
-	} else if cfg.LockPath != "" && dbPath == cfg.DBPath && !watcher.ProbeLeaderActive(cfg.LockPath) {
-		go func() { _ = ensureDaemon(cfg) }()
-		notice = "watcher daemon was not running (restarted in background); recent events may still be catching up. Run /tokens status to verify."
 	}
 
 	st, err := store.Open(dbPath, true)

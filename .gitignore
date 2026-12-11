@@ -6,3 +6,4 @@ dist/
 *.lock
 *.sock
 .DS_Store
+.agy-project

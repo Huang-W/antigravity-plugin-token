@@ -1,4 +1,4 @@
-// Package watcher implements singleton leader election, transcript tailing, and status IPC for the background watcher daemon.
+// Package watcher implements short-lived sync locking and incremental transcript tailing.
 package watcher
 
 import (
@@ -10,14 +10,15 @@ import (
 	"github.com/Huang-W/antigravity-plugin-token/internal/store"
 )
 
-const defaultRescanInterval = 1 * time.Minute
+const defaultPruneInterval = 24 * time.Hour
 
-// Watcher meta keys recording daemon health for status reporting.
+// Watcher meta keys recording sync and pruning state for status reporting.
 const (
-	MetaLastScanAt = "last_scan_at"
+	MetaLastScanAt  = "last_scan_at"
+	MetaLastPruneAt = "last_prune_at"
 )
 
-// Singleton represents an exclusive advisory flock held on a lock file by the active leader process.
+// Singleton represents an exclusive advisory flock held on a lock file during a sync run.
 type Singleton struct {
 	file *os.File
 	path string
@@ -30,6 +31,5 @@ type Tailer struct {
 	store     *store.Store
 	logger    *slog.Logger
 	retention time.Duration
-	reloadCh  chan time.Duration
 	mu        sync.Mutex
 }

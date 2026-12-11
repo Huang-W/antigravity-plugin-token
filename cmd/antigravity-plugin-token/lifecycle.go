@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -18,90 +17,6 @@ import (
 	"github.com/Huang-W/antigravity-plugin-token/internal/store"
 	"github.com/Huang-W/antigravity-plugin-token/internal/watcher"
 )
-
-func runStop(args []string) error {
-	fs := flag.NewFlagSet("stop", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	stopped, pid, err := stopDaemon(config.Load())
-	if err != nil {
-		return err
-	}
-	if !stopped {
-		fmt.Println("watcher daemon is not running")
-		return nil
-	}
-	fmt.Printf("stopped watcher daemon (pid %d)\n", pid)
-	return nil
-}
-
-func runRestart(args []string) error {
-	fs := flag.NewFlagSet("restart", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	cfg := config.Load()
-	stopped, oldPID, err := stopDaemon(cfg)
-	if err != nil {
-		return err
-	}
-	if err := ensureDaemon(cfg); err != nil {
-		return fmt.Errorf("start daemon: %w", err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	newPID := 0
-	if ws, sErr := watcher.QueryStatusSocket(ctx, cfg.SocketPath); sErr == nil {
-		newPID = ws.LeaderPID
-	}
-	if stopped {
-		fmt.Printf("restarted watcher daemon (old pid %d -> new pid %d)\n", oldPID, newPID)
-	} else {
-		fmt.Printf("started watcher daemon (pid %d)\n", newPID)
-	}
-	return nil
-}
-
-func stopDaemon(cfg config.Config) (bool, int, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	ws, sErr := watcher.QueryStatusSocket(ctx, cfg.SocketPath)
-	cancel()
-
-	pid := 0
-	if sErr == nil && ws != nil && ws.LeaderPID > 0 {
-		pid = ws.LeaderPID
-	} else if watcher.ProbeLeaderActive(cfg.LockPath) {
-		p, err := watcher.ReadLockPID(cfg.LockPath)
-		if err != nil {
-			return false, 0, fmt.Errorf("leader active but failed to read pid: %w", err)
-		}
-		pid = p
-	}
-	if pid <= 0 {
-		return false, 0, nil
-	}
-
-	if err := terminateProcess(pid); err != nil {
-		return false, pid, err
-	}
-
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if !watcher.ProbeLeaderActive(cfg.LockPath) {
-			if _, statErr := os.Stat(cfg.SocketPath); errors.Is(statErr, os.ErrNotExist) {
-				return true, pid, nil
-			}
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !watcher.ProbeLeaderActive(cfg.LockPath) {
-		return true, pid, nil
-	}
-	return false, pid, fmt.Errorf("timed out waiting for watcher daemon (pid %d) to stop", pid)
-}
 
 func executeStatus(cfg config.Config, args []string) (string, string, error) {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
@@ -134,27 +49,19 @@ func executeStatus(cfg config.Config, args []string) (string, string, error) {
 func buildStatusReport(cfg config.Config) (statusReport, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	logPath := filepath.Join(cfg.DataDir, "daemon.log")
+	logPath := filepath.Join(cfg.DataDir, "sync.log")
+	syncInProgress := watcher.ProbeLeaderActive(cfg.LockPath)
 
-	if ws, err := watcher.QueryStatusSocket(ctx, cfg.SocketPath); err == nil {
-		return statusReport{
-			LeaderActive:  true,
-			Source:        "socket",
-			WatcherStatus: ws,
-			LogPath:       logPath,
-		}, nil
-	}
-
-	leaderActive := watcher.ProbeLeaderActive(cfg.LockPath)
 	if _, err := os.Stat(cfg.DBPath); errors.Is(err, os.ErrNotExist) {
 		return statusReport{
-			LeaderActive: leaderActive,
-			Source:       "none",
+			SyncInProgress: syncInProgress,
+			Source:         "none",
 			WatcherStatus: &schema.WatcherStatus{
+				Version:  version,
 				DBPath:   cfg.DBPath,
 				BrainDir: cfg.BrainDir,
 			},
-			Note:    "watcher database has not been initialized yet",
+			Note:    "token database has not been initialized yet (run `antigravity-plugin-token sync`)",
 			LogPath: logPath,
 		}, nil
 	} else if err != nil {
@@ -167,31 +74,19 @@ func buildStatusReport(cfg config.Config) (statusReport, error) {
 	}
 	defer func() { _ = st.Close() }()
 
-	ws, err := collectStoreStatus(ctx, st, cfg, 0, time.Time{})
+	ws, err := collectStoreStatus(ctx, st, cfg)
 	if err != nil {
 		return statusReport{}, err
 	}
-	if leaderActive {
-		if rawPID, found, mErr := st.GetMeta(ctx, "leader_pid"); mErr == nil && found {
-			if pid, pErr := strconv.Atoi(rawPID); pErr == nil {
-				ws.LeaderPID = pid
-			}
-		}
-	}
-	if rawStart, found, mErr := st.GetMeta(ctx, "started_at"); mErr == nil && found {
-		if ts, tErr := time.Parse(time.RFC3339Nano, rawStart); tErr == nil {
-			ws.StartedAt = ts.UTC()
-		}
-	}
 	return statusReport{
-		LeaderActive:  leaderActive,
-		Source:        "sqlite",
-		WatcherStatus: &ws,
-		LogPath:       logPath,
+		SyncInProgress: syncInProgress,
+		Source:         "sqlite",
+		WatcherStatus:  &ws,
+		LogPath:        logPath,
 	}, nil
 }
 
-func collectStoreStatus(ctx context.Context, st *store.Store, cfg config.Config, pid int, startedAt time.Time) (schema.WatcherStatus, error) {
+func collectStoreStatus(ctx context.Context, st *store.Store, cfg config.Config) (schema.WatcherStatus, error) {
 	tokenCount, trackedFiles, lastTokenAt, err := st.Stats(ctx)
 	if err != nil {
 		return schema.WatcherStatus{}, err
@@ -201,8 +96,6 @@ func collectStoreStatus(ctx context.Context, st *store.Store, cfg config.Config,
 		return schema.WatcherStatus{}, err
 	}
 	ws := schema.WatcherStatus{
-		LeaderPID:         pid,
-		StartedAt:         startedAt,
 		DBPath:            cfg.DBPath,
 		BrainDir:          cfg.BrainDir,
 		TokenEventCount:   tokenCount,
@@ -233,31 +126,22 @@ func formatStatusText(rep statusReport) string {
 	}
 
 	health := "OK"
-	var warnings []string
-	if !rep.LeaderActive {
-		health = "WARNING"
-		warnings = append(warnings, "daemon is not running (start with `antigravity-plugin-token ensure-daemon`)")
-	}
-	if ws.Version != "" && ws.Version != version {
-		health = "WARNING"
-		warnings = append(warnings, fmt.Sprintf("daemon version %s != CLI %s (run `antigravity-plugin-token restart`)", ws.Version, version))
+	if rep.SyncInProgress {
+		health = "SYNCING"
+	} else if rep.Source == "none" {
+		health = "NOT INITIALIZED"
 	}
 
-	state := "stopped"
-	if rep.LeaderActive {
-		up := ""
-		if !ws.StartedAt.IsZero() {
-			up = fmt.Sprintf(", uptime %s", time.Since(ws.StartedAt).Round(time.Second))
-		}
-		ver := ""
-		if ws.Version != "" {
-			ver = ", v" + ws.Version
-		}
-		state = fmt.Sprintf("running (pid %d%s%s)", ws.LeaderPID, up, ver)
+	state := "idle"
+	if rep.SyncInProgress {
+		state = "in progress"
+	}
+	if ws.Version != "" {
+		state = fmt.Sprintf("%s (v%s)", state, ws.Version)
 	}
 
-	fmt.Fprintf(&b, "Antigravity Token Watcher — %s\n", health)
-	fmt.Fprintf(&b, "Daemon:   %s [source: %s]\n", state, rep.Source)
+	fmt.Fprintf(&b, "Antigravity Token Tracker — %s\n", health)
+	fmt.Fprintf(&b, "Sync:     %s [source: %s]\n", state, rep.Source)
 	fmt.Fprintf(&b, "Events:   %d token events (%s) across %d files\n", ws.TokenEventCount, formatTimeAge(ws.LastTokenEventAt), ws.TrackedFiles)
 	fmt.Fprintf(&b, "Scan:     %s\n", formatTimeAge(ws.LastScanAt))
 	fmt.Fprintf(&b, "Commands: %d /tokens invocations logged\n", ws.CommandUsageCount)
@@ -271,9 +155,6 @@ func formatStatusText(rep statusReport) string {
 	}
 	if rep.Note != "" {
 		fmt.Fprintf(&b, "\nNote:     %s\n", rep.Note)
-	}
-	for _, w := range warnings {
-		fmt.Fprintf(&b, "Warning:  %s\n", w)
 	}
 	return b.String()
 }

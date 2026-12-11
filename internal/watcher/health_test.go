@@ -11,7 +11,7 @@ import (
 	"github.com/Huang-W/antigravity-plugin-token/internal/store"
 )
 
-func TestHealthMetaAndReadLockPID(t *testing.T) {
+func TestHealthMetaAndLastScanAt(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 	st, err := store.Open(filepath.Join(tmp, "w.db"), false)
@@ -27,17 +27,6 @@ func TestHealthMetaAndReadLockPID(t *testing.T) {
 	}
 	if v, ok, _ := st.GetMeta(ctx, MetaLastScanAt); !ok || v == "" {
 		t.Fatalf("last_scan_at not recorded")
-	}
-
-	lock := filepath.Join(tmp, "watcher.lock")
-	if _, err := ReadLockPID(lock); err == nil {
-		t.Fatal("expected error for missing lock")
-	}
-	if err := os.WriteFile(lock, []byte("4242\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if pid, err := ReadLockPID(lock); err != nil || pid != 4242 {
-		t.Fatalf("pid=%d err=%v", pid, err)
 	}
 }
 
@@ -99,5 +88,8 @@ func TestTailerRetentionSkipsAndPrunesExpiredEvents(t *testing.T) {
 	}
 	if len(events) != 1 || events[0].ConversationID != "conv-ret" || events[0].StepIndex != 1 {
 		t.Fatalf("events = %+v, want only recent event (conv-ret step 1)", events)
+	}
+	if v, ok, _ := st.GetMeta(ctx, MetaLastPruneAt); !ok || v == "" {
+		t.Fatalf("last_prune_at not recorded after prune")
 	}
 }

@@ -10,24 +10,21 @@ plugin/
 ├─ hooks.json                          # SessionStart, PreInvocation (0-token /tokens), and PostInvocation hooks
 ├─ bin/
 │  └─ antigravity-plugin-token         # POSIX launcher (dispatches OS/arch binary, builds via Go, or downloads release)
-├─ sidecars/
-│  └─ token_watcher/
-│     └─ sidecar.json                  # Sidecar config invoking ${PLUGIN_ROOT}/bin/antigravity-plugin-token daemon
 └─ skills/
    └─ tokens/
       └─ SKILL.md                      # /tokens slash command fallback skill
-cmd/antigravity-plugin-token/          # Go CLI entrypoint (daemon, ensure-daemon, stop, restart, hook, query, status, dump-command-usage)
-internal/                              # Config, schema, SQLite WAL store, watcher, query engine
+cmd/antigravity-plugin-token/          # Go CLI entrypoint (sync, hook, query, status, dump-command-usage)
+internal/                              # Config, schema, SQLite WAL store, incremental tailer, query engine
 ```
 
 ## Components
 
-- **Auto-Spawn Hook + Managed Sidecar + Singleton Lock**:
-  [`plugin/hooks.json`](../plugin/hooks.json) registers a `SessionStart` hook (`./bin/antigravity-plugin-token ensure-daemon`) for `agy` CLI sessions that spawns a detached `daemon` process (`Setsid: true`, output redirected to `daemon.log`), alongside [`plugin/sidecars/token_watcher/sidecar.json`](../plugin/sidecars/token_watcher/sidecar.json) for IDE/Hub. A file lock (`watcher.lock`) guarantees only one leader instance actively tails transcripts; concurrent instances wait on standby until the leader exits.
-- **0-Token `PreInvocation` Hook & `PostInvocation` Usage Logging**:
-  [`plugin/hooks.json`](../plugin/hooks.json) registers a `PreInvocation` hook (`./bin/antigravity-plugin-token hook pre-invocation`) that intercepts `/tokens` commands (including `/plan /tokens` and `/agy-token:tokens`) before any LLM turn, queries SQLite, injects the rendered output via `injectSteps` (`"terminationBehavior": "terminate"`), and logs the invocation to `command_usage` at 0 LLM tokens. A `PostInvocation` hook (`./bin/antigravity-plugin-token hook post-invocation`) logs fallback or model-handled `/tokens` executions to `command_usage`.
+- **Hook-Driven Incremental Sync + Short-Lived Lock**:
+  [`plugin/hooks.json`](../plugin/hooks.json) registers a `SessionStart` hook (`./bin/antigravity-plugin-token sync --background`) that spawns a one-shot detached `sync` process (`Setsid: true`, output redirected to `sync.log`) to ingest any backlog and exit immediately. A short-lived file lock (`watcher.lock`) serializes concurrent SQLite writes across sessions.
+- **0-Token `PreInvocation` Hook & `PostInvocation` Incremental Sync**:
+  [`plugin/hooks.json`](../plugin/hooks.json) registers a `PreInvocation` hook (`./bin/antigravity-plugin-token hook pre-invocation`) that intercepts `/tokens` commands (including `/plan /tokens` and `/agy-token:tokens`) before any LLM turn, runs a bounded incremental sync, queries SQLite, injects the rendered output via `injectSteps` (`"terminationBehavior": "terminate"`), and logs the invocation to `command_usage` at 0 LLM tokens. A `PostInvocation` hook (`./bin/antigravity-plugin-token hook post-invocation`) performs a non-blocking single-conversation incremental sync (`SyncConversation`) and logs fallback or model-handled `/tokens` executions to `command_usage`.
 - **Persistent Storage (SQLite WAL)**:
-  Token events parsed from `~/.gemini/antigravity-cli/brain/*/transcript.jsonl` (via `fsnotify` + periodic rescan) and `/tokens` hook invocations (`command_usage`) are written to `watcher.db` in WAL mode under `~/.gemini/antigravity-cli/plugin_data/agy-token` (or `${PLUGIN_DATA}`).
+  Token events parsed incrementally from `~/.gemini/antigravity-cli/brain/*/transcript.jsonl` (using byte-offset + inode tracking) and `/tokens` hook invocations (`command_usage`) are written to `watcher.db` in WAL mode under `~/.gemini/antigravity-cli/plugin_data/agy-token` (or `${PLUGIN_DATA}`).
 - **On-Demand `/tokens` Skill Fallback**:
   [`plugin/skills/tokens/SKILL.md`](../plugin/skills/tokens/SKILL.md) provides a minimal fallback stub to `antigravity-plugin-token query` if the `PreInvocation` hook did not intercept, preserving `·` / `—` / `null` gaps when `agy` or the plugin was not running.
 

@@ -12,13 +12,12 @@ import (
 //
 // It resolves the user's home directory via os.UserHomeDir (falling back to "."
 // on error), expands leading "~" or "~/" prefixes on path settings, and derives
-// LockPath and SocketPath under DataDir. Duration settings are parsed with
+// LockPath under DataDir. Duration settings are parsed with
 // time.ParseDuration and fall back to defaults when unset, invalid, or <= 0:
 //
 //   - PLUGIN_DATA: DataDir (default ~/.gemini/antigravity-cli/plugin_data/agy-token)
 //   - AGY_TOKEN_DB_PATH: DBPath (default <DataDir>/watcher.db)
 //   - AGY_TOKEN_BRAIN_DIR: BrainDir (default ~/.gemini/antigravity-cli/brain)
-//   - AGY_TOKEN_RESCAN_INTERVAL: RescanInterval (default 1m)
 //   - AGY_TOKEN_RETENTION: Retention (default 365d; 0/none/off disables)
 func Load() Config {
 	homeDir, err := os.UserHomeDir()
@@ -40,13 +39,11 @@ func Load() Config {
 	brainDir = expandHome(brainDir, homeDir)
 
 	return Config{
-		DataDir:        dataDir,
-		DBPath:         dbPath,
-		LockPath:       filepath.Join(dataDir, "watcher.lock"),
-		SocketPath:     filepath.Join(dataDir, "watcher.sock"),
-		BrainDir:       brainDir,
-		RescanInterval: parseDurationEnv("AGY_TOKEN_RESCAN_INTERVAL", defaultRescanInterval),
-		Retention:      parseRetentionEnv("AGY_TOKEN_RETENTION", defaultRetention),
+		DataDir:   dataDir,
+		DBPath:    dbPath,
+		LockPath:  filepath.Join(dataDir, "watcher.lock"),
+		BrainDir:  brainDir,
+		Retention: parseRetentionEnv("AGY_TOKEN_RETENTION", defaultRetention),
 	}
 }
 
@@ -55,18 +52,6 @@ func envOrDefault(key, fallback string) string {
 		return val
 	}
 	return fallback
-}
-
-func parseDurationEnv(key string, fallback time.Duration) time.Duration {
-	raw := strings.TrimSpace(os.Getenv(key))
-	if raw == "" {
-		return fallback
-	}
-	d, err := time.ParseDuration(raw)
-	if err != nil || d <= 0 {
-		return fallback
-	}
-	return d
 }
 
 func parseRetentionEnv(key string, fallback time.Duration) time.Duration {

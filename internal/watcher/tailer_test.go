@@ -272,7 +272,8 @@ func TestTailerIncrementalPartialRestartAndTruncation(t *testing.T) {
 	}
 }
 
-func TestTailerRunLiveFsnotifyPickup(t *testing.T) {
+func TestTailerSyncConversation(t *testing.T) {
+	ctx := context.Background()
 	tmp := t.TempDir()
 	dbPath := filepath.Join(tmp, "watcher.db")
 	brainDir := filepath.Join(tmp, "brain")
@@ -288,24 +289,23 @@ func TestTailerRunLiveFsnotifyPickup(t *testing.T) {
 
 	tailer := NewTailer(brainDir, st, nil)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	runErrCh := make(chan error, 1)
-	go func() {
-		// Use a long rescan interval so pickup must happen via fsnotify.
-		runErrCh <- tailer.Run(ctx, 1*time.Hour)
-	}()
-
-	// Give fsnotify a moment to attach watches to brainDir.
-	time.Sleep(100 * time.Millisecond)
-
-	// Dynamically create a brand-new conversation directory and write transcript.jsonl.
-	newTranscript := filepath.Join(brainDir, "conv-live", ".system_generated", "logs", "transcript.jsonl")
-	if err := os.MkdirAll(filepath.Dir(newTranscript), 0o755); err != nil {
-		t.Fatalf("MkdirAll(conv-live) failed: %v", err)
+	// Invalid or traversal conversation IDs must be safely ignored.
+	for _, badID := range []string{"", ".", "..", "../escape", "a/b", `a\b`} {
+		n, err := tailer.SyncConversation(ctx, badID)
+		if err != nil || n != 0 {
+			t.Fatalf("SyncConversation(%q) = (%d, %v), want (0, nil)", badID, n, err)
+		}
 	}
-	line := mustMarshalTranscriptLine(t, schema.TranscriptLine{
+
+	convTranscript := filepath.Join(brainDir, "conv-single", ".system_generated", "logs", "transcript.jsonl")
+	otherTranscript := filepath.Join(brainDir, "conv-other", ".system_generated", "logs", "transcript.jsonl")
+	for _, p := range []string{convTranscript, otherTranscript} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatalf("MkdirAll failed: %v", err)
+		}
+	}
+
+	line1 := mustMarshalTranscriptLine(t, schema.TranscriptLine{
 		StepIndex:       1,
 		Source:          "MODEL",
 		Type:            "PLANNER_RESPONSE",
@@ -316,29 +316,51 @@ func TestTailerRunLiveFsnotifyPickup(t *testing.T) {
 		CacheReadTokens: 50,
 		OutputTokens:    25,
 	}) + "\n"
-	if err := os.WriteFile(newTranscript, []byte(line), 0o644); err != nil {
-		t.Fatalf("WriteFile(live) failed: %v", err)
+	if err := os.WriteFile(convTranscript, []byte(line1), 0o644); err != nil {
+		t.Fatalf("WriteFile(conv) failed: %v", err)
+	}
+	if err := os.WriteFile(otherTranscript, []byte(line1), 0o644); err != nil {
+		t.Fatalf("WriteFile(other) failed: %v", err)
 	}
 
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		events, err := st.QueryTokenEvents(context.Background(), time.Time{}, time.Time{}, "")
-		if err == nil && len(events) == 1 && events[0].ConversationID == "conv-live" && events[0].TotalTokens == 175 {
-			cancel()
-			select {
-			case err := <-runErrCh:
-				if err != nil {
-					t.Fatalf("Tailer.Run returned error: %v", err)
-				}
-			case <-time.After(2 * time.Second):
-				t.Fatal("Tailer.Run did not exit on cancel")
-			}
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
+	// SyncConversation should ingest only conv-single, not conv-other.
+	inserted, err := tailer.SyncConversation(ctx, "conv-single")
+	if err != nil {
+		t.Fatalf("SyncConversation failed: %v", err)
+	}
+	if inserted != 1 {
+		t.Fatalf("inserted = %d, want 1", inserted)
 	}
 
-	t.Fatal("timed out waiting for live fsnotify pickup of new conversation transcript")
+	events, err := st.QueryTokenEvents(ctx, time.Time{}, time.Time{}, "")
+	if err != nil {
+		t.Fatalf("QueryTokenEvents failed: %v", err)
+	}
+	if len(events) != 1 || events[0].ConversationID != "conv-single" || events[0].TotalTokens != 175 {
+		t.Fatalf("events = %+v, want single event for conv-single", events)
+	}
+
+	// Append a second line and verify incremental SyncConversation picks it up.
+	line2 := mustMarshalTranscriptLine(t, schema.TranscriptLine{
+		StepIndex:   2,
+		Source:      "MODEL",
+		Type:        "PLANNER_RESPONSE",
+		Status:      "DONE",
+		CreatedAt:   "2026-12-03T02:01:00Z",
+		Model:       "claude-sonnet",
+		InputTokens: 200,
+	}) + "\n"
+	f, err := os.OpenFile(convTranscript, os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(line2)
+	_ = f.Close()
+
+	inserted2, err := tailer.SyncConversation(ctx, "conv-single")
+	if err != nil || inserted2 != 1 {
+		t.Fatalf("second SyncConversation = (%d, %v), want (1, nil)", inserted2, err)
+	}
 }
 
 func TestTailerForkDeduplication(t *testing.T) {
@@ -431,64 +453,48 @@ func TestTailerForkDeduplication(t *testing.T) {
 	}
 }
 
-func TestTailerReload(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
+func TestTailerPruneThrottled24h(t *testing.T) {
+	ctx := context.Background()
 	tmp := t.TempDir()
-	dbPath := filepath.Join(tmp, "watcher.db")
-	brain1 := filepath.Join(tmp, "brain1")
-	brain2 := filepath.Join(tmp, "brain2")
-	if err := os.MkdirAll(brain1, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(brain2, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	st, err := store.Open(dbPath, false)
+	st, err := store.Open(filepath.Join(tmp, "watcher.db"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 
-	tailer := NewTailer(brain1, st, nil)
-	runErrCh := make(chan error, 1)
-	go func() {
-		runErrCh <- tailer.Run(ctx, 1*time.Hour)
-	}()
-
-	// Write a transcript in brain2 and reload the tailer to point at brain2 with a short rescan interval.
-	transcript2 := filepath.Join(brain2, "conv-reloaded", ".system_generated", "logs", "transcript.jsonl")
-	if err := os.MkdirAll(filepath.Dir(transcript2), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	line := mustMarshalTranscriptLine(t, schema.TranscriptLine{
-		StepIndex:   0,
-		Source:      "MODEL",
-		Type:        "PLANNER_RESPONSE",
-		Status:      "DONE",
-		CreatedAt:   time.Now().UTC().Format(time.RFC3339Nano),
-		Model:       "claude-sonnet",
-		InputTokens: 42,
-	}) + "\n"
-	if err := os.WriteFile(transcript2, []byte(line), 0o644); err != nil {
+	oldTS := time.Now().UTC().Add(-400 * 24 * time.Hour)
+	if _, err := st.InsertTokenEvents(ctx, []schema.TokenEvent{
+		{ConversationID: "pre-prune", StepIndex: 0, CreatedAt: oldTS, Model: "gemini", TotalTokens: 10},
+	}); err != nil {
 		t.Fatal(err)
 	}
 
-	tailer.Reload(brain2, 24*time.Hour, 50*time.Millisecond)
-
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		events, err := st.QueryTokenEvents(context.Background(), time.Time{}, time.Time{}, "")
-		if err == nil && len(events) == 1 && events[0].ConversationID == "conv-reloaded" {
-			cancel()
-			if err := <-runErrCh; err != nil {
-				t.Fatalf("Tailer.Run error: %v", err)
-			}
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
+	// Mark last_prune_at as recent (1 hour ago); ScanAll must skip pruning.
+	recentPrune := time.Now().UTC().Add(-1 * time.Hour).Format(time.RFC3339Nano)
+	if err := st.SetMeta(ctx, MetaLastPruneAt, recentPrune); err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("timed out waiting for Tailer.Reload to pick up transcript in new brainDir")
+
+	tailer := NewTailer(filepath.Join(tmp, "brain"), st, nil)
+	tailer.SetRetention(365 * 24 * time.Hour)
+	if _, err := tailer.ScanAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	events, err := st.QueryTokenEvents(ctx, time.Time{}, time.Time{}, "")
+	if err != nil || len(events) != 1 {
+		t.Fatalf("expected expired event to remain while throttled, got len=%d err=%v", len(events), err)
+	}
+
+	// Set last_prune_at > 24h ago; ScanAll must now prune.
+	stalePrune := time.Now().UTC().Add(-25 * time.Hour).Format(time.RFC3339Nano)
+	if err := st.SetMeta(ctx, MetaLastPruneAt, stalePrune); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tailer.ScanAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	events, err = st.QueryTokenEvents(ctx, time.Time{}, time.Time{}, "")
+	if err != nil || len(events) != 0 {
+		t.Fatalf("expected expired event to be pruned after 24h, got len=%d err=%v", len(events), err)
+	}
 }
