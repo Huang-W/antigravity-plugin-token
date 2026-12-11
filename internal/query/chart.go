@@ -12,8 +12,8 @@ var modelMarkers = []rune{'●', '▲', '◆', '■', '★', '✚'}
 
 // FormatChart renders res as a terminal report composed of:
 //  1. Query metadata header
-//  2. Multi-series asciigraph line chart of token usage by model (clamped to latest 14d)
-//  3. Horizontal stacked bar + table for token breakdown by type
+//  2. Vertical eighth-block stacked bar chart of token usage by type (clamped to latest 14d)
+//  3. Compact horizontal stacked bar + inline summary for token breakdown by type
 //  4. Summary, per-model breakdown table, and notice footers.
 //
 // It returns "" if res is nil.
@@ -29,9 +29,8 @@ func FormatChart(res *Result) string {
 	var b strings.Builder
 	writeResultHeader(&b, res)
 
-	b.WriteString(renderTokenModelGraph(res, useColor, contentWidth, baseHeight))
+	b.WriteString(renderTokenTypeBarChart(res, useColor, contentWidth, baseHeight))
 	b.WriteString(renderTokenTypeStackedBarAndTable(res, useColor, contentWidth))
-	b.WriteByte('\n')
 	writeChartFooter(&b, res, contentWidth)
 	return b.String()
 }

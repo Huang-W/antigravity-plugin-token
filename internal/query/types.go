@@ -10,23 +10,23 @@ import (
 const (
 	wideLegendWidth          = 78
 	stackedBarWidth          = 50
-	defaultTerminalWidth     = 100
+	defaultTerminalWidth     = 88
 	defaultTerminalHeight    = 30
 	terminalHorizontalMargin = 4
 	minContentWidth          = 50
+	maxAutoContentWidth      = 96
 	maxContentWidth          = 140
-	minGraphHeight           = 18
-	maxGraphHeight           = 28
+	minGraphHeight           = 10
+	maxGraphHeight           = 14
 	maxGraphWindowDays       = 14
 )
 
-// ANSI foreground color codes shared across token graph and stacked bar renderers.
+// ANSI 256-color foreground codes shared across token graph and stacked bar renderers.
 const (
 	ansiReset  = "\033[0m"
-	ansiRed    = "\033[31m"
-	ansiGreen  = "\033[32m"
-	ansiYellow = "\033[33m"
-	ansiBlue   = "\033[34m"
+	ansiGreen  = "\033[38;5;36m"
+	ansiYellow = "\033[38;5;214m"
+	ansiBlue   = "\033[38;5;33m"
 )
 
 // Segment describes a single slice of a horizontal stacked bar chart.
@@ -81,6 +81,10 @@ type BucketRow struct {
 	Tokens *float64 `json:"tokens"`
 	// TokenEvents is the number of token events falling within the bucket.
 	TokenEvents int `json:"token_events"`
+	// CacheReadTokens, InputTokens, and OutputTokens accumulate per-bucket token types.
+	CacheReadTokens int64 `json:"cache_read_tokens,omitempty"`
+	InputTokens     int64 `json:"input_tokens,omitempty"`
+	OutputTokens    int64 `json:"output_tokens,omitempty"`
 	// TokensSum, TokensAvg, TokensMax, and TokensMin are populated for observed buckets when Agg is "all".
 	TokensSum *float64 `json:"tokens_sum,omitempty"`
 	TokensAvg *float64 `json:"tokens_avg,omitempty"`

@@ -6,29 +6,44 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/guptarohit/asciigraph"
 )
 
-// seriesBaseColors assigns base ANSI colors to up to 4 model series (top 3 + "other").
-var seriesBaseColors = []asciigraph.AnsiColor{
-	asciigraph.Blue,
-	asciigraph.Green,
-	asciigraph.Yellow,
-	asciigraph.Red,
+var lowerBlocks = []rune{' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'}
+
+type barLayerStyle struct {
+	color string
+	glyph rune
 }
 
-// clampBucketsTo14Days restricts plotted buckets and series values to the latest 14 days
-// whenever the full query span exceeds 15 days (14 days + up to 1 partial day of local-midnight
-// bucket alignment). ModelSeries.TotalTokens is preserved from the full window.
-func clampBucketsTo14Days(buckets []BucketRow, series []ModelSeries) ([]BucketRow, []ModelSeries, bool) {
+var tokenBarLayers = [3]barLayerStyle{
+	{color: ansiGreen, glyph: '█'},  // Cache Read
+	{color: ansiBlue, glyph: '▓'},   // Input
+	{color: ansiYellow, glyph: '▒'}, // Output
+}
+
+type tokenBarCol struct {
+	start    time.Time
+	cache    float64
+	input    float64
+	output   float64
+	observed bool
+}
+
+func (c tokenBarCol) total() float64 {
+	return c.cache + c.input + c.output
+}
+
+// clampBucketsTo14Days restricts plotted buckets to the latest 14 days whenever
+// the full query span exceeds 15 days (14 days + up to 1 partial day of local-midnight
+// bucket alignment).
+func clampBucketsTo14Days(buckets []BucketRow) ([]BucketRow, bool) {
 	n := len(buckets)
 	if n == 0 {
-		return buckets, series, false
+		return buckets, false
 	}
 	span := buckets[n-1].End.Sub(buckets[0].Start)
 	if span <= (maxGraphWindowDays+1)*24*time.Hour {
-		return buckets, series, false
+		return buckets, false
 	}
 
 	cutoff := buckets[n-1].End.Add(-maxGraphWindowDays * 24 * time.Hour)
@@ -37,233 +52,424 @@ func clampBucketsTo14Days(buckets []BucketRow, series []ModelSeries) ([]BucketRo
 		startIdx++
 	}
 	if startIdx == 0 {
-		return buckets, series, false
+		return buckets, false
 	}
-
-	clampedBuckets := buckets[startIdx:]
-	clampedSeries := make([]ModelSeries, len(series))
-	for i, ms := range series {
-		var vals []*float64
-		if startIdx < len(ms.Values) {
-			vals = ms.Values[startIdx:]
-		}
-		clampedSeries[i] = ModelSeries{
-			Model:       ms.Model,
-			TotalTokens: ms.TotalTokens,
-			Values:      vals,
-		}
-	}
-	return clampedBuckets, clampedSeries, true
+	return buckets[startIdx:], true
 }
 
-// interpolateSeries linearly resamples values to width samples, matching asciigraph's
-// endpoint-preserving interpolation without propagating NaNs.
-func interpolateSeries(values []float64, width int) []float64 {
-	if len(values) == 0 || width <= 0 {
-		return nil
+func extractBucketLayers(row BucketRow, res *Result) tokenBarCol {
+	col := tokenBarCol{start: row.Start}
+	if row.Tokens == nil {
+		return col
 	}
-	out := make([]float64, width)
-	if width == 1 || len(values) == 1 {
-		for i := range out {
-			out[i] = values[0]
+	col.observed = true
+	val := *row.Tokens
+	if val <= 0 {
+		return col
+	}
+
+	switch res.Metric {
+	case "cache_read":
+		col.cache = val
+		return col
+	case "input":
+		col.input = val
+		return col
+	case "output":
+		col.output = val
+		return col
+	}
+
+	rawSum := float64(row.CacheReadTokens + row.InputTokens + row.OutputTokens)
+	if rawSum > 0 {
+		scale := 1.0
+		if res.Agg != "sum" && res.Agg != "" {
+			scale = val / rawSum
 		}
+		col.cache = float64(row.CacheReadTokens) * scale
+		col.input = float64(row.InputTokens) * scale
+		col.output = float64(row.OutputTokens) * scale
+		return col
+	}
+
+	// Fallback for synthetic buckets without per-bucket type counters.
+	sp := res.TokenSplit
+	spSum := float64(sp.CacheReadTokens + sp.InputTokens + sp.OutputTokens)
+	if spSum > 0 {
+		col.cache = val * float64(sp.CacheReadTokens) / spSum
+		col.input = val * float64(sp.InputTokens) / spSum
+		col.output = val * float64(sp.OutputTokens) / spSum
+		return col
+	}
+
+	col.cache = val
+	return col
+}
+
+func groupBarColumns(cols []tokenBarCol, maxCols int) []tokenBarCol {
+	if len(cols) <= maxCols || maxCols <= 0 {
+		return cols
+	}
+	grouped := make([]tokenBarCol, maxCols)
+	for i := 0; i < maxCols; i++ {
+		startIdx := i * len(cols) / maxCols
+		endIdx := (i + 1) * len(cols) / maxCols
+		if endIdx <= startIdx {
+			endIdx = startIdx + 1
+		}
+		g := tokenBarCol{start: cols[startIdx].start}
+		for j := startIdx; j < endIdx && j < len(cols); j++ {
+			if cols[j].observed {
+				g.observed = true
+			}
+			g.cache += cols[j].cache
+			g.input += cols[j].input
+			g.output += cols[j].output
+		}
+		grouped[i] = g
+	}
+	return grouped
+}
+
+// allocateSubHeights distributes totalSub eighth-block units across the 3 layers
+// using largest-remainder allocation, ensuring each non-zero layer gets at least
+// 1 eighth when totalSub permits.
+func allocateSubHeights(vals [3]float64, totalSub int) [3]int {
+	var out [3]int
+	if totalSub <= 0 {
+		return out
+	}
+	sum := vals[0] + vals[1] + vals[2]
+	if sum <= 0 {
 		return out
 	}
 
-	springFactor := float64(len(values)-1) / float64(width-1)
-	out[0] = values[0]
-	for i := 1; i < width-1; i++ {
-		spring := float64(i) * springFactor
-		before := int(math.Floor(spring))
-		after := int(math.Ceil(spring))
-		atPoint := spring - float64(before)
-		out[i] = values[before] + (values[after]-values[before])*atPoint
+	type alloc struct {
+		idx       int
+		units     int
+		remainder float64
 	}
-	out[width-1] = values[len(values)-1]
+	allocs := make([]alloc, 0, 3)
+	used := 0
+	for i, v := range vals {
+		if v <= 0 {
+			continue
+		}
+		exact := (v / sum) * float64(totalSub)
+		whole := int(math.Floor(exact))
+		if whole == 0 {
+			whole = 1
+		}
+		allocs = append(allocs, alloc{idx: i, units: whole, remainder: exact - float64(whole)})
+		used += whole
+	}
+
+	sort.Slice(allocs, func(i, j int) bool {
+		if allocs[i].remainder != allocs[j].remainder {
+			return allocs[i].remainder > allocs[j].remainder
+		}
+		return allocs[i].idx < allocs[j].idx
+	})
+
+	for i := 0; used < totalSub && len(allocs) > 0; i = (i + 1) % len(allocs) {
+		allocs[i].units++
+		used++
+	}
+	for used > totalSub {
+		trimmed := false
+		for i := len(allocs) - 1; i >= 0 && used > totalSub; i-- {
+			if allocs[i].units > 1 {
+				allocs[i].units--
+				used--
+				trimmed = true
+			}
+		}
+		if !trimmed {
+			for i := len(allocs) - 1; i >= 0 && used > totalSub; i-- {
+				if allocs[i].units > 0 {
+					allocs[i].units--
+					used--
+				}
+			}
+		}
+	}
+
+	for _, a := range allocs {
+		out[a.idx] = a.units
+	}
 	return out
 }
 
-// buildStackedSeries orders series bottom-to-top by descending TotalTokens (including "other"),
-// pre-interpolates each series to plotWidth columns, stacks them cumulatively, and enforces
-// at least 1 grid row of separation between active layers while setting zero-contribution upper
-// layers to NaN so lines never overlap.
-func buildStackedSeries(series []ModelSeries, numBuckets, plotWidth, baseHeight int) (ordered []ModelSeries, data [][]float64, height int, upperBound float64, observed int) {
-	ordered = make([]ModelSeries, len(series))
-	copy(ordered, series)
-	sort.Slice(ordered, func(i, j int) bool {
-		if ordered[i].TotalTokens != ordered[j].TotalTokens {
-			return ordered[i].TotalTokens > ordered[j].TotalTokens
-		}
-		return ordered[i].Model < ordered[j].Model
-	})
-
-	interpRaw := make([][]float64, len(ordered))
-	for si, ms := range ordered {
-		raw := make([]float64, numBuckets)
-		for bi := 0; bi < numBuckets; bi++ {
-			if bi < len(ms.Values) && ms.Values[bi] != nil {
-				observed++
-				if *ms.Values[bi] > 0 {
-					raw[bi] = *ms.Values[bi]
-				}
-			}
-		}
-		interpRaw[si] = interpolateSeries(raw, plotWidth)
+func dominantLayerInCell(e1, e2, e3, lo, hi int) int {
+	if e3 <= lo {
+		return -1
 	}
-
-	cum := make([][]float64, len(ordered))
-	maxVal := 0.0
-	for si := range ordered {
-		cum[si] = make([]float64, plotWidth)
-		for x := 0; x < plotWidth; x++ {
-			v := interpRaw[si][x]
-			if si > 0 {
-				v += cum[si-1][x]
-			}
-			cum[si][x] = v
-			if v > maxVal {
-				maxVal = v
-			}
+	bounds := [3][2]int{{0, e1}, {e1, e2}, {e2, e3}}
+	bestIdx := -1
+	bestOverlap := 0
+	for i, b := range bounds {
+		s := maxInt(b[0], lo)
+		e := minInt(b[1], hi)
+		if e-s > bestOverlap {
+			bestOverlap = e - s
+			bestIdx = i
 		}
 	}
-
-	data = make([][]float64, len(ordered))
-	for si := range ordered {
-		data[si] = make([]float64, plotWidth)
-	}
-
-	if maxVal <= 0 {
-		for si := 1; si < len(ordered); si++ {
-			for x := 0; x < plotWidth; x++ {
-				data[si][x] = math.NaN()
-			}
-		}
-		return ordered, data, baseHeight, 1, observed
-	}
-
-	minRowGap := 1
-	if baseHeight >= minGraphHeight {
-		minRowGap = 2
-	}
-
-	rowStep := maxVal / float64(baseHeight)
-	maxRow := baseHeight
-	for x := 0; x < plotWidth; x++ {
-		prevRow := -1
-		for si := range ordered {
-			if si > 0 && interpRaw[si][x] <= 0 {
-				data[si][x] = math.NaN()
-				continue
-			}
-			r := int(math.Round(cum[si][x] / rowStep))
-			if prevRow < 0 {
-				if r < 0 {
-					r = 0
-				}
-			} else if r < prevRow+minRowGap {
-				r = prevRow + minRowGap
-			}
-			prevRow = r
-			data[si][x] = float64(r) * rowStep
-			if r > maxRow {
-				maxRow = r
-			}
-		}
-	}
-
-	return ordered, data, maxRow, float64(maxRow) * rowStep, observed
+	return bestIdx
 }
 
-// renderTokenModelGraph renders token usage by model over time using asciigraph.PlotMany,
-// asciigraph.SeriesColors (base colors), and asciigraph.SeriesLegends.
-func renderTokenModelGraph(res *Result, useColor bool, contentWidth, baseHeight int) string {
+func outputCapRow(e1, e2, e3, height int) (capRow, capFill int) {
+	if e3 <= e2 || e3 <= 8 {
+		return -1, 0
+	}
+	for r := 0; r < height; r++ {
+		if dominantLayerInCell(e1, e2, e3, r*8, (r+1)*8) == 2 {
+			return -1, 0
+		}
+	}
+	topRow := (e3 - 1) / 8
+	if e3 == (topRow+1)*8 && topRow+1 < height {
+		return topRow + 1, 1
+	}
+	if topRow == height-1 && e3 == height*8 {
+		return topRow, 1
+	}
+	return topRow, e3 - topRow*8
+}
+
+func renderBarCell(e1, e2, e3, lo, hi, barWidth int, useColor bool, forceOutputFill int) string {
+	if forceOutputFill > 0 {
+		st := tokenBarLayers[2]
+		if forceOutputFill > 8 {
+			forceOutputFill = 8
+		}
+		if useColor {
+			return st.color + strings.Repeat(string(lowerBlocks[forceOutputFill]), barWidth) + ansiReset
+		}
+		return strings.Repeat(string(st.glyph), barWidth)
+	}
+
+	bestIdx := dominantLayerInCell(e1, e2, e3, lo, hi)
+	if bestIdx < 0 {
+		return strings.Repeat(" ", barWidth)
+	}
+	st := tokenBarLayers[bestIdx]
+
+	if useColor {
+		if e3 >= hi {
+			return st.color + strings.Repeat("█", barWidth) + ansiReset
+		}
+		fill := e3 - lo
+		if fill < 1 {
+			fill = 1
+		}
+		if fill > 8 {
+			fill = 8
+		}
+		return st.color + strings.Repeat(string(lowerBlocks[fill]), barWidth) + ansiReset
+	}
+
+	if e3 >= hi {
+		return strings.Repeat(string(st.glyph), barWidth)
+	}
+
+	if bestIdx == 0 {
+		fill := e3 - lo
+		if fill < 1 {
+			fill = 1
+		}
+		if fill > 8 {
+			fill = 8
+		}
+		return strings.Repeat(string(lowerBlocks[fill]), barWidth)
+	}
+	return strings.Repeat(string(st.glyph), barWidth)
+}
+
+func selectBarTicks(n, axisWidth int) []int {
+	if n <= 0 {
+		return nil
+	}
+	if n == 1 {
+		return []int{0}
+	}
+	count := 3
+	if axisWidth < 30 {
+		count = 2
+	} else if axisWidth >= 60 && n >= 5 {
+		count = 5
+	}
+	if count > n {
+		count = n
+	}
+
+	ticks := make([]int, 0, count)
+	seen := make(map[int]bool, count)
+	for i := 0; i < count; i++ {
+		idx := int(math.Round(float64(i) * float64(n-1) / float64(count-1)))
+		if !seen[idx] {
+			seen[idx] = true
+			ticks = append(ticks, idx)
+		}
+	}
+	return ticks
+}
+
+// renderTokenTypeBarChart renders token usage by type (Cache Read, Input, Output)
+// over time as a vertical eighth-block stacked bar chart.
+func renderTokenTypeBarChart(res *Result, useColor bool, contentWidth, height int) string {
 	var b strings.Builder
 
-	buckets, series, clamped := clampBucketsTo14Days(res.Buckets, res.ModelSeries)
-	title := fmt.Sprintf("Tokens by Model (%s)", res.Agg)
+	buckets, clamped := clampBucketsTo14Days(res.Buckets)
+	title := fmt.Sprintf("Tokens by Type (%s)", res.Agg)
 	if clamped {
-		title = fmt.Sprintf("Tokens by Model (%s, last %dd)", res.Agg, maxGraphWindowDays)
+		title = fmt.Sprintf("Tokens by Type (%s, last %dd)", res.Agg, maxGraphWindowDays)
 	}
-	fmt.Fprintf(&b, "\n%s\n", title)
+	fmt.Fprintf(&b, "%s\n", title)
 
 	if len(buckets) == 0 {
 		b.WriteString("(no buckets)\n")
 		return b.String()
 	}
 
-	if len(series) == 0 {
-		vals := make([]*float64, len(buckets))
-		for i, row := range buckets {
-			vals[i] = row.Tokens
-		}
-		series = []ModelSeries{{
-			Model:       "all",
-			TotalTokens: res.TokenSplit.TotalTokens,
-			Values:      vals,
-		}}
-	}
-
-	maxCombined := 0.0
-	for bi := range buckets {
-		bucketSum := 0.0
-		for _, ms := range series {
-			if bi < len(ms.Values) && ms.Values[bi] != nil && *ms.Values[bi] > 0 {
-				bucketSum += *ms.Values[bi]
-			}
-		}
-		if bucketSum > maxCombined {
-			maxCombined = bucketSum
+	cols := make([]tokenBarCol, len(buckets))
+	observedCount := 0
+	for i, row := range buckets {
+		cols[i] = extractBucketLayers(row, res)
+		if cols[i].observed {
+			observedCount++
 		}
 	}
-
-	leftPad := len(formatCompactNumber(maxCombined)) + 3
-	if leftPad < 8 {
-		leftPad = 8
-	}
-	xRightOverhang := 0
-	if len(buckets) >= 2 {
-		xRightOverhang = 5
-	}
-	plotWidth := contentWidth - leftPad - xRightOverhang
-	if plotWidth < 36 {
-		plotWidth = 36
-	}
-
-	ordered, data, height, upperBound, observedPoints := buildStackedSeries(series, len(buckets), plotWidth, baseHeight)
-	if observedPoints == 0 {
+	if observedCount == 0 {
 		b.WriteString("(no token data in this window)\n")
 		return b.String()
 	}
 
-	var totalAll int64
-	for _, ms := range ordered {
-		totalAll += ms.TotalTokens
-	}
-
-	legends := make([]string, len(ordered))
-	colors := make([]asciigraph.AnsiColor, len(ordered))
-	for si, ms := range ordered {
-		share := ""
-		if totalAll > 0 {
-			share = fmt.Sprintf(", %.0f%%", float64(ms.TotalTokens)/float64(totalAll)*100.0)
+	maxVal := 0.0
+	for _, c := range cols {
+		if t := c.total(); t > maxVal {
+			maxVal = t
 		}
-		legends[si] = fmt.Sprintf("%s (%s%s)", ms.Model, formatCompactNumber(float64(ms.TotalTokens)), share)
-		colors[si] = seriesBaseColors[si%len(seriesBaseColors)]
+	}
+	if maxVal <= 0 {
+		maxVal = 1
 	}
 
-	opts := []asciigraph.Option{
-		asciigraph.Height(height),
-		asciigraph.LowerBound(0),
-		asciigraph.UpperBound(upperBound),
-		asciigraph.YAxisValueFormatter(func(v float64) string {
-			return formatCompactNumber(v)
-		}),
-		asciigraph.SeriesLegends(legends...),
+	yLabelWidth := len(formatCompactNumber(maxVal))
+	if yLabelWidth < 5 {
+		yLabelWidth = 5
+	}
+	prefixWidth := yLabelWidth + 2
+	plotWidth := contentWidth - prefixWidth
+	if plotWidth < 20 {
+		plotWidth = 20
 	}
 
-	if useColor {
-		opts = append(opts, asciigraph.SeriesColors(colors...))
+	if len(cols) > plotWidth {
+		cols = groupBarColumns(cols, plotWidth)
+		maxVal = 0
+		for _, c := range cols {
+			if t := c.total(); t > maxVal {
+				maxVal = t
+			}
+		}
+		if maxVal <= 0 {
+			maxVal = 1
+		}
 	}
+
+	n := len(cols)
+	gap := 0
+	barWidth := 1
+	if n == 1 {
+		barWidth = minInt(8, plotWidth)
+	} else if plotWidth >= 2*n-1 {
+		gap = 1
+		barWidth = minInt(8, (plotWidth-(n-1)*gap)/n)
+		if barWidth < 1 {
+			barWidth = 1
+		}
+	}
+	axisWidth := n*barWidth + (n-1)*gap
+
+	if height < 4 {
+		height = 4
+	}
+	totalSubMax := height * 8
+	e1 := make([]int, n)
+	e2 := make([]int, n)
+	e3 := make([]int, n)
+	capRows := make([]int, n)
+	capFills := make([]int, n)
+	for i, c := range cols {
+		capRows[i] = -1
+		tot := c.total()
+		if tot <= 0 {
+			continue
+		}
+		barSub := int(math.Round((tot / maxVal) * float64(totalSubMax)))
+		if barSub < 1 {
+			barSub = 1
+		}
+		if barSub > totalSubMax {
+			barSub = totalSubMax
+		}
+		subs := allocateSubHeights([3]float64{c.cache, c.input, c.output}, barSub)
+		e1[i] = subs[0]
+		e2[i] = subs[0] + subs[1]
+		e3[i] = subs[0] + subs[1] + subs[2]
+		capRows[i], capFills[i] = outputCapRow(e1[i], e2[i], e3[i], height)
+	}
+
+	tickStep := maxInt(2, height/4)
+	labelRow := make(map[int]string)
+	labelRow[height-1] = formatCompactNumber(maxVal)
+	for r := height - 1 - tickStep; r >= 1; r -= tickStep {
+		v := maxVal * float64(r+1) / float64(height)
+		labelRow[r] = formatCompactNumber(v)
+	}
+
+	gapStr := strings.Repeat(" ", gap)
+	for r := height - 1; r >= 0; r-- {
+		lo := r * 8
+		hi := (r + 1) * 8
+		if lbl, ok := labelRow[r]; ok {
+			fmt.Fprintf(&b, "%*s ┤", yLabelWidth, lbl)
+		} else {
+			fmt.Fprintf(&b, "%*s │", yLabelWidth, "")
+		}
+
+		var rowBuf strings.Builder
+		for i := 0; i < n; i++ {
+			if i > 0 && gap > 0 {
+				rowBuf.WriteString(gapStr)
+			}
+			forceFill := 0
+			if capRows[i] == r {
+				forceFill = capFills[i]
+			}
+			rowBuf.WriteString(renderBarCell(e1[i], e2[i], e3[i], lo, hi, barWidth, useColor, forceFill))
+		}
+		b.WriteString(strings.TrimRight(rowBuf.String(), " "))
+		b.WriteByte('\n')
+	}
+
+	ticks := selectBarTicks(n, axisWidth)
+	tickPos := make(map[int]bool, len(ticks))
+	for _, idx := range ticks {
+		col := idx*(barWidth+gap) + barWidth/2
+		tickPos[col] = true
+	}
+
+	fmt.Fprintf(&b, "%*s ┼", yLabelWidth, "0")
+	for x := 0; x < axisWidth; x++ {
+		if tickPos[x] {
+			b.WriteRune('┬')
+		} else {
+			b.WriteRune('─')
+		}
+	}
+	b.WriteByte('\n')
 
 	daily := isDailyBucket(res.Bucket)
 	dateLayout := "01-02 15:04"
@@ -271,33 +477,99 @@ func renderTokenModelGraph(res *Result, useColor bool, contentWidth, baseHeight 
 		dateLayout = "2006-01-02"
 	}
 
-	if len(buckets) >= 2 {
-		tickCount := 3
-		if plotWidth >= 80 && len(buckets) >= 5 {
-			tickCount = 5
-		}
-		opts = append(opts,
-			asciigraph.XAxisRange(0, float64(len(buckets)-1)),
-			asciigraph.XAxisTickCount(tickCount),
-			asciigraph.XAxisValueFormatter(func(v float64) string {
-				idx := int(math.Round(v))
-				if idx < 0 {
-					idx = 0
-				}
-				if idx >= len(buckets) {
-					idx = len(buckets) - 1
-				}
-				return buckets[idx].Start.Format(dateLayout)
-			}),
-		)
+	totalLabelLineWidth := maxInt(prefixWidth+axisWidth, contentWidth)
+	labelCells := make([]rune, totalLabelLineWidth)
+	for i := range labelCells {
+		labelCells[i] = ' '
 	}
 
-	plot := asciigraph.PlotMany(data, opts...)
-	if !useColor {
-		// asciigraph.addLegends unconditionally wraps legend swatches with Default ("\033[0m").
-		plot = strings.ReplaceAll(plot, ansiReset, "")
+	// Place endpoints first, then interior ticks, skipping collisions.
+	orderedTicks := make([]int, 0, len(ticks))
+	if len(ticks) > 0 {
+		orderedTicks = append(orderedTicks, ticks[0])
+		if len(ticks) > 1 {
+			orderedTicks = append(orderedTicks, ticks[len(ticks)-1])
+		}
+		for i := 1; i < len(ticks)-1; i++ {
+			orderedTicks = append(orderedTicks, ticks[i])
+		}
 	}
-	b.WriteString(plot)
+
+	occupied := make([]bool, totalLabelLineWidth)
+	for _, idx := range orderedTicks {
+		lbl := []rune(cols[idx].start.Format(dateLayout))
+		center := prefixWidth + idx*(barWidth+gap) + barWidth/2
+		start := center - len(lbl)/2
+		if start < 0 {
+			start = 0
+		}
+		if start+len(lbl) > totalLabelLineWidth {
+			start = totalLabelLineWidth - len(lbl)
+		}
+		if start < 0 {
+			continue
+		}
+		canPlace := true
+		checkStart := maxInt(0, start-1)
+		checkEnd := minInt(totalLabelLineWidth, start+len(lbl)+1)
+		for pos := checkStart; pos < checkEnd; pos++ {
+			if occupied[pos] {
+				canPlace = false
+				break
+			}
+		}
+		if !canPlace {
+			continue
+		}
+		for j, ch := range lbl {
+			labelCells[start+j] = ch
+			occupied[start+j] = true
+		}
+	}
+
+	b.WriteString(strings.TrimRight(string(labelCells), " "))
+	b.WriteByte('\n')
+
+	b.WriteString(renderBarChartLegend(res.Metric, prefixWidth, useColor))
 	b.WriteByte('\n')
 	return b.String()
+}
+
+func renderBarChartLegend(metric string, prefixWidth int, useColor bool) string {
+	type legendLayer struct {
+		label string
+		style barLayerStyle
+	}
+	var items []legendLayer
+	switch metric {
+	case "cache_read":
+		items = []legendLayer{{label: "Cache Read", style: tokenBarLayers[0]}}
+	case "input":
+		items = []legendLayer{{label: "Input", style: tokenBarLayers[1]}}
+	case "output":
+		items = []legendLayer{{label: "Output", style: tokenBarLayers[2]}}
+	default:
+		items = []legendLayer{
+			{label: "Cache Read", style: tokenBarLayers[0]},
+			{label: "Input", style: tokenBarLayers[1]},
+			{label: "Output", style: tokenBarLayers[2]},
+		}
+	}
+
+	parts := make([]string, len(items))
+	for i, item := range items {
+		if useColor {
+			parts[i] = item.style.color + "█" + ansiReset + " " + item.label
+		} else {
+			parts[i] = string(item.style.glyph) + " " + item.label
+		}
+	}
+	return strings.Repeat(" ", prefixWidth) + strings.Join(parts, "  ")
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }

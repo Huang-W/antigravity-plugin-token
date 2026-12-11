@@ -33,15 +33,13 @@ func TestTokenModelGraphAndStackedBar(t *testing.T) {
 		TokenSummary: query.Summary{ObservedBuckets: 2, TotalBuckets: 2, Sum: ptrFloat(1500), Avg: ptrFloat(750), Max: ptrFloat(1000), Min: ptrFloat(500)},
 	}
 
-	// Color output includes base ANSI escape sequences, asciigraph SeriesLegends, and horizontal stacked bar.
+	// Color output includes base ANSI escape sequences, stacked bar chart by type, and horizontal stacked bar.
 	colored := query.FormatChart(res)
 	for _, want := range []string{
-		"\033[34m", // Blue
-		"\033[32m", // Green
-		"\033[33m", // Yellow
-		"Tokens by Model (sum)",
-		"claude-sonnet (900, 60%)",
-		"gemini-pro (600, 40%)",
+		"\033[38;5;33m",  // Blue
+		"\033[38;5;36m",  // Green/Teal
+		"\033[38;5;214m", // Yellow/Orange
+		"Tokens by Type (sum)",
 		"Token Breakdown by Type",
 		"Cache Read 66.7%",
 		"Input 20.0%",
@@ -67,7 +65,7 @@ func TestTokenModelGraphAndStackedBar(t *testing.T) {
 	if strings.Contains(plain, "\033[") {
 		t.Errorf("NoColor chart must not contain ANSI escape sequences:\n%s", plain)
 	}
-	for _, want := range []string{"█", "▓", "▒", "claude-sonnet (900, 60%)", "gemini-pro (600, 40%)"} {
+	for _, want := range []string{"█", "▓", "▒", "Tokens by Type (sum)"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("plain chart missing %q:\n%s", want, plain)
 		}
@@ -130,7 +128,7 @@ func TestChart14DayClampAndUncappedTable(t *testing.T) {
 	}
 
 	chartOut := query.FormatChart(res)
-	if !strings.Contains(chartOut, "Tokens by Model (sum, last 14d)") {
+	if !strings.Contains(chartOut, "Tokens by Type (sum, last 14d)") {
 		t.Errorf("expected clamped 14d title in chart:\n%s", chartOut)
 	}
 	// By Model table in chart still includes full 30d data (model-old from 25 days ago).
