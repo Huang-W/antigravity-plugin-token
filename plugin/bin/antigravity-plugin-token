@@ -62,9 +62,9 @@ if [ -x "${BIN_PATH}" ]; then
   exec "${BIN_PATH}" "$@"
 fi
 
-# Resolve plugin version from plugin.json (fallback 0.2.0)
+# Resolve plugin version from plugin.json (fallback 0.3.0)
 PLUGIN_JSON="${SCRIPT_DIR}/../plugin.json"
-VERSION="0.2.0"
+VERSION="0.3.0"
 if [ -r "${PLUGIN_JSON}" ]; then
   PARSED_VERSION="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${PLUGIN_JSON}" | head -n 1)"
   if [ -n "${PARSED_VERSION}" ]; then
