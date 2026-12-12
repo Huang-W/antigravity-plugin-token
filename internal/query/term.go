@@ -53,30 +53,22 @@ func clampInt(v, minV, maxV int) int {
 
 // resolveContentWidth determines the target column width for rendered charts and tables.
 // When explicitWidth > 0, it is clamped directly to [minContentWidth, maxContentWidth].
-// Otherwise, it uses the detected terminal width minus a horizontal margin.
+// Otherwise, it uses the detected terminal width minus a horizontal margin, capped at maxAutoContentWidth.
 func resolveContentWidth(explicitWidth int) int {
 	if explicitWidth > 0 {
 		return clampInt(explicitWidth, minContentWidth, maxContentWidth)
 	}
 	w, _ := DetectTerminalSize()
-	return clampInt(w-terminalHorizontalMargin, minContentWidth, maxContentWidth)
+	return clampInt(w-terminalHorizontalMargin, minContentWidth, maxAutoContentWidth)
 }
 
 // resolveGraphHeight determines the base plot height in rows.
-// When explicitHeight > 0, it is clamped to [12, 36].
-// Otherwise, it scales with terminal height and series count so stacked lines have room.
-func resolveGraphHeight(explicitHeight, numSeries int) int {
+// When explicitHeight > 0, it is clamped to [6, 28].
+// Otherwise, it scales with terminal height.
+func resolveGraphHeight(explicitHeight, _ int) int {
 	if explicitHeight > 0 {
-		return clampInt(explicitHeight, 12, 36)
+		return clampInt(explicitHeight, 6, 28)
 	}
 	_, h := DetectTerminalSize()
-	base := clampInt(h/2, minGraphHeight, maxGraphHeight)
-	minForSeries := 16 + 2*numSeries
-	if minForSeries > maxGraphHeight {
-		minForSeries = maxGraphHeight
-	}
-	if base < minForSeries {
-		base = minForSeries
-	}
-	return base
+	return clampInt(h/3, minGraphHeight, maxGraphHeight)
 }

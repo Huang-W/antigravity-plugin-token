@@ -8,7 +8,7 @@
 An Antigravity CLI (`agy`) plugin that watches `transcript.jsonl` conversation logs in the background, storing time-series token events in SQLite WAL for `/tokens` analytics. Uses prehooks to avoid token consumption on skill call.
 
 <p align="center">
-  <img src="assets/images/2026-12-06_02-25.png" alt="Logo" width="75%">
+  <img src="assets/gifs/token.gif" alt="Logo" width="50%">
 </p>
 
 ## Functionality

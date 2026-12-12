@@ -3,18 +3,62 @@ package query
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
+var ansiEscapeRegexp = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+
+func stripANSI(s string) string {
+	return ansiEscapeRegexp.ReplaceAllString(s, "")
+}
+
+func visibleRuneLen(s string) int {
+	return runeLen(stripANSI(s))
+}
+
+func writeBoxTop(b *strings.Builder, boxWidth int) {
+	b.WriteString("╭" + strings.Repeat("─", maxInt(0, boxWidth-2)) + "╮\n")
+}
+
+func writeBoxDivider(b *strings.Builder, boxWidth int) {
+	b.WriteString("├" + strings.Repeat("─", maxInt(0, boxWidth-2)) + "┤\n")
+}
+
+func writeBoxBottom(b *strings.Builder, boxWidth int) {
+	b.WriteString("╰" + strings.Repeat("─", maxInt(0, boxWidth-2)) + "╯\n")
+}
+
+func writeBoxLine(b *strings.Builder, line string, innerWidth int) {
+	vis := visibleRuneLen(line)
+	if vis > innerWidth && !strings.Contains(line, "\x1b[") {
+		line = truncateRunes(line, innerWidth)
+		vis = runeLen(line)
+	}
+	b.WriteString("│ ")
+	b.WriteString(line)
+	if pad := innerWidth - vis; pad > 0 {
+		b.WriteString(strings.Repeat(" ", pad))
+	}
+	b.WriteString(" │\n")
+}
+
+func writeBoxSection(b *strings.Builder, content string, innerWidth int) {
+	trimmed := strings.TrimSuffix(content, "\n")
+	for _, line := range strings.Split(trimmed, "\n") {
+		writeBoxLine(b, line, innerWidth)
+	}
+}
+
 var modelMarkers = []rune{'●', '▲', '◆', '■', '★', '✚'}
 
-// FormatChart renders res as a terminal report composed of:
+// FormatChart renders res as a boxed terminal report composed of:
 //  1. Query metadata header
-//  2. Multi-series asciigraph line chart of token usage by model (clamped to latest 14d)
-//  3. Horizontal stacked bar + table for token breakdown by type
-//  4. Summary, per-model breakdown table, and notice footers.
+//  2. Vertical eighth-block stacked bar chart of token usage by type (clamped to latest 14d)
+//  3. Compact horizontal stacked bar + inline summary + token summary line
+//  4. Per-model breakdown table and optional notice footers.
 //
 // It returns "" if res is nil.
 func FormatChart(res *Result) string {
@@ -23,16 +67,54 @@ func FormatChart(res *Result) string {
 	}
 
 	useColor := !res.NoColor
-	contentWidth := resolveContentWidth(res.Width)
+	boxWidth := resolveContentWidth(res.Width)
+	innerWidth := maxInt(1, boxWidth-4)
 	baseHeight := resolveGraphHeight(res.Height, maxInt(1, len(res.ModelSeries)))
 
-	var b strings.Builder
-	writeResultHeader(&b, res)
+	var sections []string
 
-	b.WriteString(renderTokenModelGraph(res, useColor, contentWidth, baseHeight))
-	b.WriteString(renderTokenTypeStackedBarAndTable(res, useColor, contentWidth))
-	b.WriteByte('\n')
-	writeChartFooter(&b, res, contentWidth)
+	var hdr strings.Builder
+	writeResultHeader(&hdr, res)
+	if s := hdr.String(); s != "" {
+		sections = append(sections, s)
+	}
+
+	if barChart := renderTokenTypeBarChart(res, useColor, innerWidth, baseHeight); barChart != "" {
+		sections = append(sections, barChart)
+	}
+
+	var breakdown strings.Builder
+	breakdown.WriteString(renderTokenTypeStackedBarAndTable(res, useColor, innerWidth))
+	writeChartTokenSummary(&breakdown, res)
+	if s := breakdown.String(); s != "" {
+		sections = append(sections, s)
+	}
+
+	if len(res.Models) > 0 {
+		var models strings.Builder
+		writeChartModelTable(&models, res, innerWidth)
+		if s := models.String(); s != "" {
+			sections = append(sections, s)
+		}
+	}
+
+	if strings.TrimSpace(res.Notice) != "" {
+		var notice strings.Builder
+		writeNotice(&notice, res)
+		if s := strings.TrimPrefix(notice.String(), "\n"); s != "" {
+			sections = append(sections, s)
+		}
+	}
+
+	var b strings.Builder
+	writeBoxTop(&b, boxWidth)
+	for i, sec := range sections {
+		if i > 0 {
+			writeBoxDivider(&b, boxWidth)
+		}
+		writeBoxSection(&b, sec, innerWidth)
+	}
+	writeBoxBottom(&b, boxWidth)
 	return b.String()
 }
 

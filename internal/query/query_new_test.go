@@ -33,15 +33,13 @@ func TestTokenModelGraphAndStackedBar(t *testing.T) {
 		TokenSummary: query.Summary{ObservedBuckets: 2, TotalBuckets: 2, Sum: ptrFloat(1500), Avg: ptrFloat(750), Max: ptrFloat(1000), Min: ptrFloat(500)},
 	}
 
-	// Color output includes base ANSI escape sequences, asciigraph SeriesLegends, and horizontal stacked bar.
+	// Color output includes base ANSI escape sequences, stacked bar chart by type, and horizontal stacked bar.
 	colored := query.FormatChart(res)
 	for _, want := range []string{
-		"\033[34m", // Blue
-		"\033[32m", // Green
-		"\033[33m", // Yellow
-		"Tokens by Model (sum)",
-		"claude-sonnet (900, 60%)",
-		"gemini-pro (600, 40%)",
+		"\033[38;5;33m",  // Blue
+		"\033[38;5;36m",  // Green/Teal
+		"\033[38;5;214m", // Yellow/Orange
+		"Tokens by Type (sum)",
 		"Token Breakdown by Type",
 		"Cache Read 66.7%",
 		"Input 20.0%",
@@ -61,15 +59,26 @@ func TestTokenModelGraphAndStackedBar(t *testing.T) {
 		}
 	}
 
-	// NoColor output omits ANSI escapes and uses distinct glyph fallbacks.
+	// NoColor output switches both bar charts and legends to the 256-color grayscale palette.
 	res.NoColor = true
-	plain := query.FormatChart(res)
-	if strings.Contains(plain, "\033[") {
-		t.Errorf("NoColor chart must not contain ANSI escape sequences:\n%s", plain)
+	gray := query.FormatChart(res)
+	for _, want := range []string{
+		"\033[38;5;240m", // Dark gray (Cache Read)
+		"\033[38;5;247m", // Mid gray (Input)
+		"\033[38;5;253m", // Light gray (Output)
+		"\033[38;5;240m█\033[0m Cache Read",
+		"\033[38;5;247m█\033[0m Input",
+		"\033[38;5;253m█\033[0m Output",
+		"Tokens by Type (sum)",
+		"Token Breakdown by Type",
+	} {
+		if !strings.Contains(gray, want) {
+			t.Errorf("grayscale chart missing %q:\n%s", want, gray)
+		}
 	}
-	for _, want := range []string{"█", "▓", "▒", "claude-sonnet (900, 60%)", "gemini-pro (600, 40%)"} {
-		if !strings.Contains(plain, want) {
-			t.Errorf("plain chart missing %q:\n%s", want, plain)
+	for _, forbidden := range []string{"\033[38;5;33m", "\033[38;5;36m", "\033[38;5;214m"} {
+		if strings.Contains(gray, forbidden) {
+			t.Errorf("grayscale chart must not contain color escape %q:\n%s", forbidden, gray)
 		}
 	}
 }
@@ -82,18 +91,21 @@ func TestRenderStackedBarLargestRemainder(t *testing.T) {
 	}
 	out := query.RenderStackedBar(segments, 50, false)
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) != 2 {
-		t.Fatalf("expected 2 lines (bar + legend), got %d:\n%s", len(lines), out)
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 lines (bar + gap + legend), got %d:\n%s", len(lines), out)
 	}
 	if got := len([]rune(lines[0])); got != 50 {
 		t.Errorf("bar rune width = %d, want 50 (%q)", got, lines[0])
+	}
+	if lines[1] != "" {
+		t.Errorf("expected blank gap line between bar and legend, got %q", lines[1])
 	}
 	// Tiny non-zero Output slice (0.1%) must still get at least 1 character.
 	if !strings.Contains(lines[0], "▒") || !strings.Contains(lines[0], "▓") {
 		t.Errorf("expected tiny non-zero slices to remain visible: %q", lines[0])
 	}
-	if !strings.Contains(lines[1], "Cache Read 99.0%") || !strings.Contains(lines[1], "Output 0.1%") {
-		t.Errorf("unexpected legend: %q", lines[1])
+	if !strings.Contains(lines[2], "Cache Read 99.0%") || !strings.Contains(lines[2], "Output 0.1%") {
+		t.Errorf("unexpected legend: %q", lines[2])
 	}
 }
 
@@ -130,7 +142,7 @@ func TestChart14DayClampAndUncappedTable(t *testing.T) {
 	}
 
 	chartOut := query.FormatChart(res)
-	if !strings.Contains(chartOut, "Tokens by Model (sum, last 14d)") {
+	if !strings.Contains(chartOut, "Tokens by Type (sum, last 14d)") {
 		t.Errorf("expected clamped 14d title in chart:\n%s", chartOut)
 	}
 	// By Model table in chart still includes full 30d data (model-old from 25 days ago).

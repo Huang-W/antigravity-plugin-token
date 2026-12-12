@@ -74,15 +74,16 @@ func RenderStackedBar(segments []Segment, width int, useColor bool) string {
 		}
 	}
 	b.WriteByte('\n')
+	b.WriteByte('\n')
 
 	// Render inline legend.
 	legend := make([]string, 0, len(segments))
 	for _, s := range segments {
 		pct := (s.Value / total) * 100
 		if useColor && s.Color != "" {
-			legend = append(legend, fmt.Sprintf("%s%s%s %s %.1f%%", s.Color, s.Glyph, ansiReset, s.Label, pct))
+			legend = append(legend, fmt.Sprintf("%s%s%s %s %.1f%% (%s)", s.Color, s.Glyph, ansiReset, s.Label, pct, formatCompactNumber(s.Value)))
 		} else {
-			legend = append(legend, fmt.Sprintf("%s %s %.1f%%", s.Glyph, s.Label, pct))
+			legend = append(legend, fmt.Sprintf("%s %s %.1f%% (%s)", s.Glyph, s.Label, pct, formatCompactNumber(s.Value)))
 		}
 	}
 	b.WriteString(strings.Join(legend, "  "))
@@ -92,8 +93,7 @@ func RenderStackedBar(segments []Segment, width int, useColor bool) string {
 }
 
 // renderTokenTypeStackedBarAndTable renders the token breakdown by type
-// (Cache Read, Input, Output) as a horizontal stacked bar + inline legend
-// paired with a width-aligned summary table.
+// (Cache Read, Input, Output) as a compact header + horizontal stacked bar + inline legend.
 func renderTokenTypeStackedBarAndTable(res *Result, useColor bool, contentWidth int) string {
 	sp := res.TokenSplit
 	total := sp.InputTokens + sp.CacheReadTokens + sp.OutputTokens
@@ -104,77 +104,28 @@ func renderTokenTypeStackedBarAndTable(res *Result, useColor bool, contentWidth 
 		contentWidth = stackedBarWidth
 	}
 
+	cacheColor, inputColor, outputColor := ansiGreen, ansiBlue, ansiYellow
+	if !useColor {
+		cacheColor, inputColor, outputColor = ansiGrayDark, ansiGrayMid, ansiGrayLight
+	}
 	segments := []Segment{
-		{Label: "Cache Read", Value: float64(sp.CacheReadTokens), Glyph: "█", Color: ansiGreen},
-		{Label: "Input", Value: float64(sp.InputTokens), Glyph: "▓", Color: ansiBlue},
-		{Label: "Output", Value: float64(sp.OutputTokens), Glyph: "▒", Color: ansiYellow},
+		{Label: "Cache Read", Value: float64(sp.CacheReadTokens), Glyph: "█", Color: cacheColor},
+		{Label: "Input", Value: float64(sp.InputTokens), Glyph: "█", Color: inputColor},
+		{Label: "Output", Value: float64(sp.OutputTokens), Glyph: "█", Color: outputColor},
 	}
-	if useColor {
-		for i := range segments {
-			segments[i].Glyph = "█"
-		}
-	}
-
-	var b strings.Builder
-	b.WriteString("\nToken Breakdown by Type\n")
-	b.WriteString(RenderStackedBar(segments, contentWidth, useColor))
 
 	hit := 0.0
 	if denom := sp.InputTokens + sp.CacheReadTokens; denom > 0 {
 		hit = float64(sp.CacheReadTokens) / float64(denom) * 100.0
 	}
 
-	pct := func(v float64) float64 {
-		if total <= 0 {
-			return 0
-		}
-		return v / float64(total) * 100.0
-	}
-
-	totalStr := formatInt64(total)
-	totalRight := fmt.Sprintf("%s steps (cache hit %.0f%%)", formatInt64(int64(sp.Steps)), hit)
-
-	wType := 12
-	wTokens := maxInt(len("Tokens"), maxInt(len(totalStr), 12))
-	wShare := maxInt(len("Share"), maxInt(runeLen(totalRight), 6))
-
-	if extra := (contentWidth - 6) - (wType + wTokens + wShare); extra > 0 {
-		addType := extra * 40 / 100
-		addTokens := extra * 30 / 100
-		addShare := extra - addType - addTokens
-		wType += addType
-		wTokens += addTokens
-		wShare += addShare
-	}
-
-	sep := strings.Repeat("─", wType) + "─┼─" + strings.Repeat("─", wTokens) + "─┼─" + strings.Repeat("─", wShare)
-
-	fmt.Fprintf(&b, "\n%s | %s | %s\n",
-		padRightRunes("Type", wType),
-		padLeftRunes("Tokens", wTokens),
-		padLeftRunes("Share", wShare),
+	var b strings.Builder
+	fmt.Fprintf(&b, "Token Breakdown by Type (%s total | %s steps | cache hit %.0f%%)\n",
+		formatCompactNumber(float64(total)),
+		formatInt64(int64(sp.Steps)),
+		hit,
 	)
-	b.WriteString(sep)
-	b.WriteByte('\n')
-	for _, s := range segments {
-		swatch := s.Glyph
-		if useColor {
-			swatch = s.Color + s.Glyph + ansiReset
-		}
-		labelCell := swatch + " " + padRightRunes(s.Label, wType-2)
-		fmt.Fprintf(&b, "%s | %s | %s\n",
-			labelCell,
-			padLeftRunes(formatInt64(int64(s.Value)), wTokens),
-			padLeftRunes(fmt.Sprintf("%.0f%%", pct(s.Value)), wShare),
-		)
-	}
-	b.WriteString(sep)
-	b.WriteByte('\n')
-	fmt.Fprintf(&b, "%s | %s | %s\n",
-		padRightRunes("Total", wType),
-		padLeftRunes(totalStr, wTokens),
-		padLeftRunes(totalRight, wShare),
-	)
+	b.WriteString(RenderStackedBar(segments, contentWidth, true))
 
 	return b.String()
 }

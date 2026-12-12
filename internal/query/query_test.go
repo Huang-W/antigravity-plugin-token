@@ -544,11 +544,11 @@ func TestFormatChartWithNullGaps(t *testing.T) {
 
 	requiredSubstrings := []string{
 		"Window: 7d | Bucket: 1d",
-		"Tokens by Model (sum)",
+		"Tokens by Type (sum)",
 		"M ┤",
 		"2026-11-27",
 		"2026-12-03",
-		"Tokens: sum=208,587,500 avg=41,717,500 max=81,400,000 min=5,087,500 (5/7 buckets observed)",
+		"Tokens: sum=208.6M avg=41.7M max=81.4M min=5.1M (5/7 buckets)",
 		"By Model:",
 		"claude-sonnet-4",
 	}
@@ -683,15 +683,21 @@ func TestQueryAndFormatChartPerModel(t *testing.T) {
 		assertFloatPtrSliceEqual(t, "model-gamma", res.ModelSeries[2].Values, wantGamma)
 
 		res.NoColor = true
-		out := query.FormatChart(res)
+		chartOut := query.FormatChart(res)
+		for _, want := range []string{"Tokens by Type (sum)", "By Model:", "model-alpha", "model-beta", "model-gamma"} {
+			if !strings.Contains(chartOut, want) {
+				t.Errorf("per-model chart output missing %q:\n%s", want, chartOut)
+			}
+		}
+		tableOut := query.FormatTable(res)
 		for _, want := range []string{
-			"■ model-alpha (1.0K, 53%)",
-			"■ model-beta (700, 37%)",
-			"■ model-gamma (200, 11%)",
+			"● model-alpha (1.0K, 53%)",
+			"▲ model-beta (700, 37%)",
+			"◆ model-gamma (200, 11%)",
 			"By Model:",
 		} {
-			if !strings.Contains(out, want) {
-				t.Errorf("per-model chart output missing %q:\n%s", want, out)
+			if !strings.Contains(tableOut, want) {
+				t.Errorf("per-model table output missing %q:\n%s", want, tableOut)
 			}
 		}
 	})
@@ -739,10 +745,14 @@ func TestQueryAndFormatChartPerModel(t *testing.T) {
 		assertFloatPtrSliceEqual(t, "other", res.ModelSeries[3].Values, []*float64{ptrFloat(9000), ptrFloat(6000)})
 
 		res.NoColor = true
-		out := query.FormatChart(res)
+		chartOut := query.FormatChart(res)
+		if !strings.Contains(chartOut, "By Model:") {
+			t.Errorf("chart missing By Model section:\n%s", chartOut)
+		}
+		tableOut := query.FormatTable(res)
 		for _, wantItem := range []string{"m1 (8.0K, 22%)", "m2 (7.0K, 19%)", "m3 (6.0K, 17%)", "other (15.0K, 42%)"} {
-			if !strings.Contains(out, wantItem) {
-				t.Errorf("chart missing capped Models legend item %q:\n%s", wantItem, out)
+			if !strings.Contains(tableOut, wantItem) {
+				t.Errorf("table missing capped Models legend item %q:\n%s", wantItem, tableOut)
 			}
 		}
 	})

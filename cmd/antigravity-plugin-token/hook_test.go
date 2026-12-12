@@ -217,7 +217,7 @@ func TestHandlePreInvocation(t *testing.T) {
 		if !strings.Contains(msg, "Window: 14d") {
 			t.Fatalf("expected default 14d window in chart output, got:\n%s", msg)
 		}
-		if !strings.Contains(msg, "Tokens by Model (sum)") || !strings.Contains(msg, "Token Breakdown by Type") {
+		if !strings.Contains(msg, "Tokens by Type (sum)") || !strings.Contains(msg, "Token Breakdown by Type") {
 			t.Fatalf("expected token graph & stacked bar panels in UserMessage, got:\n%s", msg)
 		}
 

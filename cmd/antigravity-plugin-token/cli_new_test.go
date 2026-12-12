@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -137,11 +139,16 @@ func TestPreInvocationShorthandsErrorsSessionAndTZ(t *testing.T) {
 	if err != nil {
 		t.Fatalf("--width 120 failed: %v", err)
 	}
+	ansiRe := regexp.MustCompile(`\x1b\[[0-9;]*m`)
 	foundWideBar := false
 	for _, line := range strings.Split(wideOut, "\n") {
-		if strings.Contains(line, "▓▓▓") && len([]rune(line)) == 120 {
-			foundWideBar = true
-			break
+		stripped := ansiRe.ReplaceAllString(line, "")
+		if strings.HasPrefix(stripped, "│ ") && strings.HasSuffix(stripped, " │") {
+			inner := strings.TrimSuffix(strings.TrimPrefix(stripped, "│ "), " │")
+			if strings.Contains(inner, "███") && !strings.Contains(inner, "│") && !strings.Contains(inner, "┤") && len([]rune(stripped)) == 120 {
+				foundWideBar = true
+				break
+			}
 		}
 	}
 	if !foundWideBar {
@@ -237,5 +244,91 @@ func TestStatusReportDaemonless(t *testing.T) {
 	}
 	if format != "text" || !strings.Contains(out, "Sync:     idle") || !strings.Contains(out, "[source: sqlite]") {
 		t.Fatalf("unexpected status output (%s):\n%s", format, out)
+	}
+}
+
+func TestNoColorEnvAndFlagGrayscale(t *testing.T) {
+	cfg, st := openTempHookStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	if _, err := st.InsertTokenEvents(ctx, []schema.TokenEvent{
+		{
+			ConversationID:  "conv-gray",
+			StepIndex:       0,
+			CreatedAt:       now.Add(-1 * time.Hour),
+			Model:           "claude-sonnet",
+			InputTokens:     200,
+			CacheReadTokens: 700,
+			OutputTokens:    100,
+			TotalTokens:     1000,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if orig, had := os.LookupEnv("NO_COLOR"); had {
+		t.Cleanup(func() { _ = os.Setenv("NO_COLOR", orig) })
+	} else {
+		t.Cleanup(func() { _ = os.Unsetenv("NO_COLOR") })
+	}
+
+	// Present but empty NO_COLOR="" still enables grayscale mode.
+	if err := os.Setenv("NO_COLOR", ""); err != nil {
+		t.Fatal(err)
+	}
+	pqEmpty, err := parseQueryArgs(nil, "")
+	if err != nil {
+		t.Fatalf("parseQueryArgs (NO_COLOR=''): %v", err)
+	}
+	if !pqEmpty.opts.NoColor {
+		t.Errorf("expected NoColor=true when NO_COLOR='' is present")
+	}
+	outEmpty, _, err := executeQuery(cfg, []string{"24h"}, "")
+	if err != nil {
+		t.Fatalf("executeQuery (NO_COLOR=''): %v", err)
+	}
+	for _, want := range []string{"\033[38;5;240m", "\033[38;5;247m", "\033[38;5;253m"} {
+		if !strings.Contains(outEmpty, want) {
+			t.Errorf("NO_COLOR='' output missing grayscale escape %q:\n%s", want, outEmpty)
+		}
+	}
+	for _, forbidden := range []string{"\033[38;5;33m", "\033[38;5;36m", "\033[38;5;214m"} {
+		if strings.Contains(outEmpty, forbidden) {
+			t.Errorf("NO_COLOR='' output must not contain color escape %q:\n%s", forbidden, outEmpty)
+		}
+	}
+
+	// Non-empty NO_COLOR="1" enables grayscale mode.
+	if err := os.Setenv("NO_COLOR", "1"); err != nil {
+		t.Fatal(err)
+	}
+	pqOne, err := parseQueryArgs(nil, "")
+	if err != nil {
+		t.Fatalf("parseQueryArgs (NO_COLOR=1): %v", err)
+	}
+	if !pqOne.opts.NoColor {
+		t.Errorf("expected NoColor=true when NO_COLOR=1")
+	}
+
+	// Unset NO_COLOR uses color palette.
+	if err := os.Unsetenv("NO_COLOR"); err != nil {
+		t.Fatal(err)
+	}
+	pqUnset, err := parseQueryArgs(nil, "")
+	if err != nil {
+		t.Fatalf("parseQueryArgs (unset NO_COLOR): %v", err)
+	}
+	if pqUnset.opts.NoColor {
+		t.Errorf("expected NoColor=false when NO_COLOR is unset")
+	}
+	outColor, _, err := executeQuery(cfg, []string{"24h"}, "")
+	if err != nil {
+		t.Fatalf("executeQuery (unset NO_COLOR): %v", err)
+	}
+	for _, want := range []string{"\033[38;5;33m", "\033[38;5;36m", "\033[38;5;214m"} {
+		if !strings.Contains(outColor, want) {
+			t.Errorf("color output missing %q:\n%s", want, outColor)
+		}
 	}
 }

@@ -2,10 +2,7 @@ module github.com/Huang-W/antigravity-plugin-token
 
 go 1.27.4
 
-require (
-	github.com/guptarohit/asciigraph v0.10.1-0.20261017163514-2fd3e0c0c581
-	modernc.org/sqlite v1.34.5
-)
+require modernc.org/sqlite v1.34.5
 
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect

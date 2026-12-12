@@ -234,6 +234,11 @@ func Run(ctx context.Context, st *store.Store, opts Options) (*Result, error) {
 		evs := eventBuckets[i]
 		buckets[i].TokenEvents = len(evs)
 		buckets[i].Tokens = aggregateTokens(evs, metric, agg)
+		for _, ev := range evs {
+			buckets[i].CacheReadTokens += ev.CacheReadTokens
+			buckets[i].InputTokens += ev.InputTokens
+			buckets[i].OutputTokens += ev.OutputTokens
+		}
 	}
 
 	res := &Result{
@@ -678,42 +683,87 @@ func writeChartFooter(b *strings.Builder, res *Result, contentWidth int) {
 	writeResultFooterCore(b, res, false, contentWidth)
 }
 
+func writeChartTokenSummary(b *strings.Builder, res *Result) {
+	writeTokenSummaryLine(b, res, true)
+}
+
+func writeChartModelTable(b *strings.Builder, res *Result, contentWidth int) {
+	writeModelBreakdownTable(b, res, true, contentWidth, false)
+}
+
 func writeResultFooterCore(b *strings.Builder, res *Result, includeSplit bool, contentWidth int) {
+	writeTokenSummaryLine(b, res, !includeSplit)
+	if includeSplit {
+		writeTokenSplit(b, res)
+	}
+	writeModelBreakdownTable(b, res, !includeSplit, contentWidth, true)
+	writeNotice(b, res)
+}
+
+func writeTokenSummaryLine(b *strings.Builder, res *Result, compact bool) {
 	ts := res.TokenSummary
 	if ts.ObservedBuckets > 0 {
-		fmt.Fprintf(b, "Tokens: sum=%s avg=%s max=%s min=%s (%d/%d buckets observed)\n",
-			formatNumber(*ts.Sum),
-			formatNumber(*ts.Avg),
-			formatNumber(*ts.Max),
-			formatNumber(*ts.Min),
-			ts.ObservedBuckets, ts.TotalBuckets,
-		)
+		if compact {
+			fmt.Fprintf(b, "Tokens: sum=%s avg=%s max=%s min=%s (%d/%d buckets)\n",
+				formatCompactNumber(*ts.Sum),
+				formatCompactNumber(*ts.Avg),
+				formatCompactNumber(*ts.Max),
+				formatCompactNumber(*ts.Min),
+				ts.ObservedBuckets, ts.TotalBuckets,
+			)
+		} else {
+			fmt.Fprintf(b, "Tokens: sum=%s avg=%s max=%s min=%s (%d/%d buckets observed)\n",
+				formatNumber(*ts.Sum),
+				formatNumber(*ts.Avg),
+				formatNumber(*ts.Max),
+				formatNumber(*ts.Min),
+				ts.ObservedBuckets, ts.TotalBuckets,
+			)
+		}
 	} else {
 		fmt.Fprintf(b, "Tokens: sum=null avg=null max=null min=null (0/%d buckets observed)\n",
 			ts.TotalBuckets,
 		)
 	}
+}
 
-	if includeSplit {
-		writeTokenSplit(b, res)
+func writeModelBreakdownTable(b *strings.Builder, res *Result, compact bool, contentWidth int, leadingNewline bool) {
+	if len(res.Models) == 0 {
+		return
 	}
+	if leadingNewline {
+		b.WriteByte('\n')
+	}
+	b.WriteString("By Model:\n")
+	cacheHdr := "Cache Read"
+	if compact {
+		cacheHdr = "Cache"
+	}
+	wModel := len("Model")
+	wSteps := len("Steps")
+	wIn := len("Input")
+	wCache := len(cacheHdr)
+	wOut := len("Output")
+	wTot := len("Total")
 
-	if len(res.Models) > 0 {
-		b.WriteString("\nBy Model:\n")
-		wModel := len("Model")
-		wSteps := len("Steps")
-		wIn := len("Input")
-		wCache := len("Cache Read")
-		wOut := len("Output")
-		wTot := len("Total")
-
-		var totalAll int64
-		for _, m := range res.Models {
-			totalAll += m.TotalTokens
-		}
-		mRows := make([]mRow, len(res.Models))
-		for i, m := range res.Models {
-			mr := mRow{
+	var totalAll int64
+	for _, m := range res.Models {
+		totalAll += m.TotalTokens
+	}
+	mRows := make([]mRow, len(res.Models))
+	for i, m := range res.Models {
+		var mr mRow
+		if compact {
+			mr = mRow{
+				model: m.Model,
+				steps: formatInt64(int64(m.Steps)),
+				in:    formatCompactNumber(float64(m.InputTokens)),
+				cache: formatCompactNumber(float64(m.CacheReadTokens)),
+				out:   formatCompactNumber(float64(m.OutputTokens)),
+				tot:   formatCompactTotalWithShare(m.TotalTokens, totalAll),
+			}
+		} else {
+			mr = mRow{
 				model: m.Model,
 				steps: formatInt64(int64(m.Steps)),
 				in:    formatInt64(m.InputTokens),
@@ -721,74 +771,65 @@ func writeResultFooterCore(b *strings.Builder, res *Result, includeSplit bool, c
 				out:   formatInt64(m.OutputTokens),
 				tot:   formatTotalWithShare(m.TotalTokens, totalAll),
 			}
-			mRows[i] = mr
-			if runeLen(mr.model) > wModel {
-				wModel = runeLen(mr.model)
-			}
-			if len(mr.steps) > wSteps {
-				wSteps = len(mr.steps)
-			}
-			if len(mr.in) > wIn {
-				wIn = len(mr.in)
-			}
-			if len(mr.cache) > wCache {
-				wCache = len(mr.cache)
-			}
-			if len(mr.out) > wOut {
-				wOut = len(mr.out)
-			}
-			if len(mr.tot) > wTot {
-				wTot = len(mr.tot)
-			}
 		}
-
-		naturalWidth := wModel + wSteps + wIn + wCache + wOut + wTot + 15
-		if contentWidth > 0 {
-			if naturalWidth < contentWidth {
-				extra := contentWidth - naturalWidth
-				addModel := extra / 2
-				wModel += addModel
-				rem := extra - addModel
-				targets := []*int{&wTot, &wCache, &wIn, &wOut, &wSteps}
-				for i := 0; rem > 0; i = (i + 1) % len(targets) {
-					*targets[i]++
-					rem--
-				}
-			} else if naturalWidth > contentWidth {
-				fixedCols := (naturalWidth - wModel)
-				wModel = maxInt(12, contentWidth-fixedCols)
-			}
+		mRows[i] = mr
+		if runeLen(mr.model) > wModel {
+			wModel = runeLen(mr.model)
 		}
-
-		fmt.Fprintf(b, "%s | %*s | %*s | %*s | %*s | %*s\n",
-			padRightRunes("Model", wModel),
-			wSteps, "Steps",
-			wIn, "Input",
-			wCache, "Cache Read",
-			wOut, "Output",
-			wTot, "Total",
-		)
-		fmt.Fprintf(b, "%s-+-%s-+-%s-+-%s-+-%s-+-%s\n",
-			strings.Repeat("-", wModel),
-			strings.Repeat("-", wSteps),
-			strings.Repeat("-", wIn),
-			strings.Repeat("-", wCache),
-			strings.Repeat("-", wOut),
-			strings.Repeat("-", wTot),
-		)
-		for _, mr := range mRows {
-			modelLabel := truncateRunes(mr.model, wModel)
-			fmt.Fprintf(b, "%s | %*s | %*s | %*s | %*s | %*s\n",
-				padRightRunes(modelLabel, wModel),
-				wSteps, mr.steps,
-				wIn, mr.in,
-				wCache, mr.cache,
-				wOut, mr.out,
-				wTot, mr.tot,
-			)
+		if len(mr.steps) > wSteps {
+			wSteps = len(mr.steps)
+		}
+		if len(mr.in) > wIn {
+			wIn = len(mr.in)
+		}
+		if len(mr.cache) > wCache {
+			wCache = len(mr.cache)
+		}
+		if len(mr.out) > wOut {
+			wOut = len(mr.out)
+		}
+		if len(mr.tot) > wTot {
+			wTot = len(mr.tot)
 		}
 	}
-	writeNotice(b, res)
+
+	naturalWidth := wModel + wSteps + wIn + wCache + wOut + wTot + 15
+	if contentWidth > 0 {
+		if naturalWidth > contentWidth {
+			fixedCols := naturalWidth - wModel
+			wModel = maxInt(12, contentWidth-fixedCols)
+		} else if compact && naturalWidth < contentWidth {
+			wModel += contentWidth - naturalWidth
+		}
+	}
+
+	fmt.Fprintf(b, "%s | %*s | %*s | %*s | %*s | %*s\n",
+		padRightRunes("Model", wModel),
+		wSteps, "Steps",
+		wIn, "Input",
+		wCache, cacheHdr,
+		wOut, "Output",
+		wTot, "Total",
+	)
+	fmt.Fprintf(b, "%s-+-%s-+-%s-+-%s-+-%s-+-%s\n",
+		strings.Repeat("-", wModel),
+		strings.Repeat("-", wSteps),
+		strings.Repeat("-", wIn),
+		strings.Repeat("-", wCache),
+		strings.Repeat("-", wOut),
+		strings.Repeat("-", wTot),
+	)
+	for _, mr := range mRows {
+		modelLabel := truncateRunes(mr.model, wModel)
+		fmt.Fprintf(b, "%s | %*s | %*s | %*s | %*s | %*s\n",
+			padRightRunes(modelLabel, wModel),
+			wSteps, mr.steps,
+			wIn, mr.in,
+			wCache, mr.cache,
+			wOut, mr.out,
+			wTot, mr.tot,
+		)
+	}
 }
 
 func renderTrendBar(tokens *float64, maxTokens float64, width int) string {
@@ -982,7 +1023,7 @@ func truncateRunes(s string, max int) string {
 }
 
 // writeGridTable renders a pipe-separated table: first column left-aligned, the rest right-aligned.
-func writeGridTable(b *strings.Builder, headers []string, rows [][]string, targetWidth int) {
+func writeGridTable(b *strings.Builder, headers []string, rows [][]string, _ int) {
 	w := make([]int, len(headers))
 	for i, h := range headers {
 		w[i] = runeLen(h)
@@ -992,15 +1033,6 @@ func writeGridTable(b *strings.Builder, headers []string, rows [][]string, targe
 			if l := runeLen(c); l > w[i] {
 				w[i] = l
 			}
-		}
-	}
-	if targetWidth > 0 && len(w) > 0 {
-		natural := (len(w) - 1) * 3
-		for _, colW := range w {
-			natural += colW
-		}
-		if natural < targetWidth {
-			w[0] += targetWidth - natural
 		}
 	}
 	line := func(cells []string) {
@@ -1184,6 +1216,13 @@ func formatTotalWithShare(total, all int64) string {
 		return formatInt64(total)
 	}
 	return fmt.Sprintf("%s (%.0f%%)", formatInt64(total), float64(total)/float64(all)*100)
+}
+
+func formatCompactTotalWithShare(total, all int64) string {
+	if all <= 0 {
+		return formatCompactNumber(float64(total))
+	}
+	return fmt.Sprintf("%s (%.0f%%)", formatCompactNumber(float64(total)), float64(total)/float64(all)*100)
 }
 
 func csvFloat(p *float64) string {
